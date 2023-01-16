@@ -1,0 +1,54 @@
+&input
+
+ treal = .true.     !TZ  - real/imag time evolution
+
+ npart = 40000
+ mass = 163.9291748D0   !TZ mass of the boson
+
+ a = 110.D0             !TZ a_s
+ a_dd = 132.D0
+
+ omx = 58.D0    !TZ the trap      omx=0           -- 1D plane wave ansatz
+ omy = 62.D0    !TZ               omx=0 and omy=0 -- 2D plane wave ansatz
+ omz = 120.D0
+
+ xmax = 18.D0   !TZ the lattice will be within (-rmax; rmax) range
+ ymax = 18.D0
+ zmax = 15.D0
+
+ nx = 256       !TZ lattice points in each direction
+ ny = 256
+ nz = 32
+
+ dt = 0.004D0       !TZ real/imag time step (WARNING! May be fragile to the lattice size)
+ niter = 750000     !TZ max number of iterations (Need of implementation of a threshold condition)
+ itmod = 500        !TZ writes output every itmod iterations
+ itmod_wf = 100000
+ time0 = 200.D0
+ iter0 = 50000
+
+ read_psi = .false.   !TZ with this parameter one can load their own initial wavefunction
+ rand_pct = 0.0D0     !TZ a random noise to a wf
+
+ trotate = .false.
+ trotateVext = .false.
+ omega = 18.D0
+ tlz = .true.
+ tlz_xy = .false.
+
+ tpi_soliton = .false.
+ tpi_vortex = .false.
+
+ tramp = .true.
+ a0 = 110.D0
+ af = 94.D0
+ tf = 100.D0
+
+ tvortex = .false.
+ omegaf = 0.D0
+
+ tlhy = .true.
+ beta = 0.9D0
+ npot = 2
+
+/

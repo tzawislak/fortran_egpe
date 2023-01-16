@@ -1,0 +1,744 @@
+MODULE psi0
+
+        USE constants
+        USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
+
+        IMPLICIT NONE
+
+
+        COMPLEX    (KIND=8), ALLOCATABLE, PINNED :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
+                                                    asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
+        REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
+        REAL       (KIND=8)                      :: epsilon_e
+        COMPLEX    (KIND=8), ALLOCATABLE, DEVICE :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
+                                                    vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
+                                                    psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
+                                                    k1(:,:,:), k2(:,:,:), k3(:,:,:), k4(:,:,:), &
+                                                    psi_old(:,:,:), psi_new(:,:,:)
+        REAL       (KIND=8), ALLOCATABLE, DEVICE :: rho_d(:,:,:), phi_dd(:,:,:), x_d(:), y_d(:), z_d(:), &
+                                                    kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
+                                                    asc_d(:,:,:), gammaeps_d(:,:,:)
+        INTEGER                                  :: planfw, planbk, cufft_stat, plan_deriva
+        CHARACTER  (len = 32)                    :: tzprefix
+        CONTAINS
+
+!-------------------------------------------------------------------------------------------------!
+!               Polygonal box potentials                                                          !
+!-------------------------------------------------------------------------------------------------!
+
+        INTEGER FUNCTION is_point_inside_polygon(r,nvert,xpoint,ypoint) result(is)
+
+                implicit none
+
+                real(kind=8),intent(in) :: r
+                integer,     intent(in) :: nvert
+                real(kind=8),intent(in) :: xpoint
+                real(kind=8),intent(in) :: ypoint
+
+                real(kind=8),dimension(:),allocatable :: xvert,yvert
+                integer :: iv,jv
+                real(kind=8) :: xp
+
+                allocate(xvert(nvert))
+                allocate(yvert(nvert))
+
+                do iv = 1,nvert
+                        xvert(iv) = r*sin( (iv-1)*twopi/nvert )
+                        yvert(iv) = r*cos( (iv-1)*twopi/nvert )
+                end do
+
+                is = 0
+                iv = 1
+                jv = nvert
+
+                do while (iv <= nvert)
+
+                        xp = (xvert(jv)-xvert(iv))*(ypoint-yvert(iv)) / (yvert(jv)-yvert(iv)) + xvert(iv)
+                        if(     ieor( (yvert(iv).ge.ypoint) , (yvert(jv).ge.ypoint)  ) .and. (xpoint < xp) )then
+                                is = (.not.is)
+                        end if
+
+                        jv = iv
+                        iv = iv + 1
+                end do
+
+                deallocate(xvert(nvert))
+                deallocate(yvert(nvert))
+
+        END FUNCTION
+
+!-------------------------------------------------------------------------------------------------!
+!               Initialization                                                                    !
+!-------------------------------------------------------------------------------------------------!
+
+        SUBROUTINE init
+
+                IMPLICIT NONE
+
+                REAL    (KIND=8) :: xm, ym, zm, aux, aux1, a1, a2, raux, epsilon_e
+                INTEGER          :: nx_old
+
+                INTEGER          :: ix, iy, iz
+
+                INTEGER (KIND=4)              :: seedx(33)
+                REAL    (KIND=8), ALLOCATABLE :: randx(:), randxyz(:,:,:)
+
+                ! NAMELIST can contain varables that are not defined in .in file; inversely is not possible
+                NAMELIST /input/ nx, ny, nz, &
+                                 xmax, ymax, zmax, &
+                                 omx, omy, omz, npart, &
+                                 niter, itmod, itmod_wf, &
+                                 dt, mass, treal, rand_pct, &
+                                 read_psi, a, a_dd, trotate, trotateVext, &
+                                 omega, t0, tf, tlhy, beta, &
+                                 tvortex, omegaf, tpi_soliton, &
+                                 tpi_vortex, tramp, texpansion, a0, af, time0, iter0, &
+                                 delta_omega, nu, tbox, alphax, alphay, alphaz, &
+                                 npot, hbox, tcyl, tpoly, nvert, rpoly, &
+                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e 
+
+
+                READ(UNIT=5, NML=input)
+                CLOSE(5)
+
+                ALLOCATE(psi_h(nx,ny,nz))
+                ALLOCATE(psi_d(nx,ny,nz))
+                ALLOCATE(psi_aux_h(nx,ny,nz))
+                ! ALLOCATE(phase(nx,ny,2))
+                ALLOCATE(phase(nx,ny,1))
+                ALLOCATE(lz_h(nx,ny,1))
+                ALLOCATE(hpsi(nx,ny,nz))
+                ALLOCATE(hpsi_en(nx,ny,nz))
+                ALLOCATE(rho_d(nx,ny,nz))
+                ALLOCATE(phi_dd(nx,ny,nz))
+                ALLOCATE(vtilde_h(nx/2+1,ny,nz))
+                ALLOCATE(vtilde(nx/2+1,ny,nz))
+                ALLOCATE(rhotilde(nx/2+1,ny,nz))
+                ALLOCATE(psitilde(nx,ny,nz))
+                ALLOCATE(psitilde_aux(nx,ny,nz))
+                ALLOCATE(psitilde_aux2(nx,ny,nz))
+                ALLOCATE(vrho(nx/2+1,ny,nz))
+                ALLOCATE(Vext_h(nx,ny,nz))
+                ALLOCATE(Vext_d(nx,ny,nz))
+                ALLOCATE(kx(nx),ky(ny),kz(nz))
+                ALLOCATE(kx_d(nx),ky_d(ny),kz_d(nz))
+                ALLOCATE(x(nx),y(ny),z(nz))
+                ALLOCATE(x_d(nx),y_d(ny),z_d(nz))
+                ALLOCATE(psi_old(nx,ny,nz))
+                ALLOCATE(psi_new(nx,ny,nz))
+                ALLOCATE(asc_h(nx,ny,nz))
+                ALLOCATE(asc_d(nx,ny,nz))
+                ALLOCATE(gammaeps_h(nx,ny,nz))
+                ALLOCATE(gammaeps_d(nx,ny,nz))
+
+                IF(treal)THEN
+                        ALLOCATE(k1(nx,ny,nz))
+                        ALLOCATE(k2(nx,ny,nz))
+                        ALLOCATE(k3(nx,ny,nz))
+                        ALLOCATE(k4(nx,ny,nz))
+                END IF
+
+                pi = 4.D0 * ATAN(1.D0)
+                twopi = 2.D0 * pi
+
+                omx = twopi * omx
+                omy = twopi * omy
+                omz = twopi * omz
+                omega = omega * twopi
+
+                omx0 = omx
+                omy0 = omy
+
+                abohr = 5.2917721E-5        ! Bohr radius in \mu m
+
+                IF((omx.EQ.0.0).AND.(omy.EQ.0.0))THEN
+
+                        az=SQRT(0.6347*1.E5/(mass*omz))
+                        aho=az
+                        az=az/aho
+                        omho=omz
+
+                ELSE IF(omx.EQ.0)THEN
+
+                        ay=SQRT(0.6347*1.E5/(mass*omy))
+                        az=SQRT(0.6347*1.E5/(mass*omz))
+                        aho=SQRT(ay*az)
+                        ay=ay/aho
+                        az=az/aho
+                        omho=SQRT(omy*omz)
+
+                ELSE
+
+                        ax=SQRT(0.6347*1.E5/(mass*omx))
+                        ay=SQRT(0.6347*1.E5/(mass*omy))
+                        az=SQRT(0.6347*1.E5/(mass*omz))
+                        aho=(ax*ay*az)**(1.D0/3.D0)
+                        ax=ax/aho
+                        ay=ay/aho
+                        az=az/aho
+                        omho=(omx*omy*omz)**(1.D0/3.D0)
+
+                END IF
+
+                ! abohr=5.292E-5          ! Bohr radius in \mu m           -- defined twice
+
+                a = a * abohr / aho
+                a_dd = a_dd * abohr / aho
+
+                IF(a_dd.EQ.0.D0 .AND. a.EQ.0.D0) THEN
+                        eps_dd = 0.D0
+                ELSE
+                        eps_dd = a_dd / a
+                END IF
+
+                xmax = xmax / aho
+                ymax = ymax / aho
+                zmax = zmax / aho
+
+                dx = 2 * xmax / nx
+                dy = 2 * ymax / ny
+                dz = 2 * zmax / nz
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Initialize the grid                                                               !
+        !-------------------------------------------------------------------------------------------------!
+
+                DO ix=1, nx
+                        x(ix) = -xmax + (ix-1)*dx
+                END DO
+                DO iy=1, ny
+                        y(iy) = -ymax + (iy-1)*dy
+                END DO
+                DO iz=1, nz
+                        z(iz) = -zmax + (iz-1)*dz
+                END DO
+
+                x_d=x; y_d=y; z_d=z
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Initialize the wave function                                                      !
+        !-------------------------------------------------------------------------------------------------!
+
+                ! Random numbers
+                ALLOCATE(randxyz(nx,ny,nz))
+                ALLOCATE(randx(nx))
+                seedx = 9487202
+
+                CALL random_seed(put=seedx)
+                CALL random_number(randxyz)
+                CALL random_number(randx)
+
+                ! Reading from a file
+                IF(treal.OR.read_psi)THEN
+
+                        OPEN(UNIT=1, FILE='psi0.dat', STATUS='OLD')
+                                READ(1,*) psi_h, mu_h
+                        CLOSE(1)
+
+
+                        GO TO 10
+
+                END IF
+
+                IF((omx.EQ.0.0).AND.(omy.EQ.0.0))THEN
+
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psi_h(ix,iy,iz) = (1.D0+0.01D0*randxyz(ix,iy,iz)) * EXP(-0.5D0*((z(iz)/az)**2))
+                                        END DO
+                                END DO
+                        END DO
+
+
+                ELSE IF(omx.EQ.0.0)THEN
+
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psi_h(ix,iy,iz) = (1.D0+0.001D0*randx(ix)) * EXP(-0.5D0*0.01*((y(iy)/ay)**2+(z(iz)/az)**2))
+                                        END DO
+                                END DO
+                        END DO
+
+                ! Box potential
+                ELSE IF(tbox)THEN
+
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                IF( ( (x(ix).LE.(alphax/aho)).AND.(x(ix).GE.((-alphax/aho)) ) ).AND. &
+                                                    ( (y(iy).LE.(alphay/aho)).AND.(y(iy).GE.((-alphay/aho)) ) ).AND. &
+                                                    ( (z(iz).LE.(alphaz/aho)).AND.(z(iz).GE.((-alphaz/aho)) ) ) )THEN
+                                                        psi_h(ix,iy,iz) = (1.D0+0.1D0*randxyz(ix,iy,iz)) * npart/(8.0*xmax*ymax*zmax)
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+
+                ! Cylindric potential
+                ELSE IF(tcyl)THEN
+
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                IF(SQRT(x(ix)**2+y(iy)**2).LE.(alphax/aho))THEN
+                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
+                                                ELSE
+                                                        psi_h(ix,iy,iz) = 0.D0
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+
+                ! Polynomial potential
+                ELSE IF (tpoly) THEN
+
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.1)THEN
+                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
+                                                ELSE
+                                                        psi_h(ix,iy,iz) = 0.D0
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+
+                ELSE
+
+                ! Harmonic potential
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                !psi_h(ix,iy,iz) = (1.D0 + 0.0*(randxyz(ix,iy,iz))) * EXP(-0.25D0*0.1*((x(ix)/ax)**2+(y(iy)/ay)**2+(z(iz)/az)**2))
+                                                !psi_h(ix,iy,iz) = (1.D0 + 0.01D0*(randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
+                                                !psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
+                                                psi_h(ix,iy,iz) = EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
+                                        END DO
+                                END DO
+                        END DO
+
+                END IF
+
+10 CONTINUE
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Initialize the external potential                                                 !
+        !-------------------------------------------------------------------------------------------------!
+
+                ! Box potential
+                IF(tbox)THEN
+
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                IF( ( (x(ix).GE.(alphax/aho)).OR.(x(ix).LE.((-alphax/aho)) ) ).OR. &
+                                                    ( (y(iy).GE.(alphay/aho)).OR.(y(iy).LE.((-alphay/aho)) ) ).OR. &
+                                                    ( (z(iz).GE.(alphaz/aho)).OR.(z(iz).LE.((-alphaz/aho)) ) ) )THEN
+                                                        Vext_h(ix,iy,iz)=1.E4
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+
+                ELSE IF((omx.EQ.0.0).AND.(omy.EQ.0.0))THEN
+
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                Vext_h(ix,iy,iz) = 0.5D0 * ( (z(iz)/az**2)**npot )/10**(npot-2)
+                                        END DO
+                                END DO
+                        END DO
+
+                ELSE IF(omx.EQ.0.0)THEN
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                Vext_h(ix,iy,iz) = 0.5D0 * ( (y(iy)/ay**2)**npot + (z(iz)/az**2)**npot )/10**(npot-2)
+                                        END DO
+                                END DO
+                        END DO
+
+                ELSE IF(trotateVext)THEN
+                ! Rotated harmonic potential
+                        theta_trap = omega * time0 / 1000
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                Vext_h(ix,iy,iz) = 0.5D0 * (((cos(theta_trap) * x(ix) + sin(theta_trap) * y(iy))/ax**2)**2 + &
+                                                                            ((cos(theta_trap) * y(iy) - sin(theta_trap) * x(ix))/ay**2)**2 + &
+                                                                            (z(iz)/az**2)**2)
+                                        END DO
+                                END DO
+                        END DO
+
+                ELSE
+
+                ! Harmonic potential
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                Vext_h(ix,iy,iz) = 0.5D0 * ((x(ix)/ax**2)**npot + (y(iy)/ay**2)**npot + (z(iz)/az**2)**npot)/10**(npot-2)
+                                        END DO
+                                END DO
+                        END DO
+
+                END IF
+
+                ! Cylindric potential
+                IF(tcyl)THEN
+
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                IF(SQRT(x(ix)**2+y(iy)**2).GE.(alphax/aho))THEN
+                                                        Vext_h(ix,iy,iz) = Vext_h(ix,iy,iz) + hbox
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+
+                END IF
+
+                ! Polynomial potential
+                IF(tpoly)THEN
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.0)THEN
+                                                        Vext_h(ix,iy,iz) = Vext_h(ix,iy,iz) + hbox
+                                                END IF
+                                        END DO
+                                END DO
+                        END DO
+                END IF
+
+                ! Rotate the trap for the calculation of the scissors mode
+                IF(tscissor.AND.(.NOT.treal))THEN
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                Vext_h(ix,iy,iz)=0.5D0*(((cos(theta_sc)*x(ix)-sin(theta_sc)*y(iy))/ax**2)**2+ &
+                                                                        ((cos(theta_sc)*y(iy)+sin(theta_sc)*x(ix))/ay**2)**2+ &
+                                                                        (z(iz)/az**2)**2)
+                                        END DO
+                                END DO
+                        END DO
+                END IF
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Write external potential to a file                                                !
+        !-------------------------------------------------------------------------------------------------!
+
+
+
+                ! OPEN(UNIT=25, FILE='Vext_x.txt', STATUS='UNKNOWN')
+                !       DO ix=1,nx
+                !               WRITE(25,103) x(ix)*aho, REAL(Vext_h(ix,ny/2+1,nz/2+1)), AIMAG(Vext_h(ix,ny/2+1,nz/2+1))
+                !       END DO
+                ! CLOSE(25)
+                ! OPEN(UNIT=25, FILE='Vext_y.txt', STATUS='UNKNOWN')
+                !       DO iy=1,ny
+                !               WRITE(25,103) y(iy)*aho, REAL(Vext_h(nx/2+1,iy,nz/2+1)), AIMAG(Vext_h(nx/2+1,iy,nz/2+1))
+                !       END DO
+                ! CLOSE(25)
+                ! OPEN(UNIT=25, FILE='Vext_z.txt', STATUS='UNKNOWN')
+                !       DO iz=1,nz
+                !               WRITE(25,103) z(iz)*aho, REAL(Vext_h(nx/2+1,ny/2+1,iz)), AIMAG(Vext_h(nx/2+1,ny/2+1,iz))
+                !       END DO
+                ! CLOSE(25)
+
+                ! OPEN(UNIT=25, FILE='Vext_xy.vtk', STATUS='UNKNOWN')
+                !       WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
+                !       WRITE(25,3) nx*ny, "Vext_xy"
+                !       DO iy=1, ny
+                !               DO ix=1, nx
+                !                       WRITE(25, "(e20.10E3)", ADVANCE='NO') REAL(Vext_h(ix,iy,nz/2+1))
+                !               END DO
+                !               WRITE(25,*)
+                !       END DO
+                ! CLOSE(25)
+                
+                OPEN(UNIT=25, FILE= trim(tzprefix) //'Vext.wdat', STATUS='replace', FORM='unformatted', access='stream')
+                        WRITE(25) Vext_h
+                CLOSE(25)
+
+                Vext_d = Vext_h
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Phase imprinting                                                                  !
+        !-------------------------------------------------------------------------------------------------!
+
+                ! Soliton
+
+                IF(tpi_soliton)THEN
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                caux=EXP(ci*0.5*pi*(1.D0+TANH(0.5D0*x(ix))))
+                                                psi_h(ix,iy,iz)=TANH(0.5D0*x(ix))*psi_h(ix,iy,iz)*caux
+                                        END DO
+                                END DO
+                        END DO
+                END IF
+
+                psi_h=psi_h*SQRT(npart/(SUM(ABS(psi_h)**2)*dx*dy*dz))
+
+                ! Vortex
+
+                IF(tpi_vortex)THEN
+                        aux1 = (15.D0*npart*a)**0.2D0 ! Thomas-Fermi radius in harmonic units
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                aux=(x(ix)**2+y(iy)**2)
+                                                IF(aux.NE.0)THEN
+                                                        caux=(x(ix)-ci*y(iy))/SQRT(aux)
+                                                ELSE
+                                                        caux=1.D0
+                                                END IF
+                                                aux2=TANH(2.D0*SQRT(aux)/aux1)
+                                                psi_h(ix,iy,iz)=psi_h(ix,iy,iz)*aux2*caux
+                                        END DO
+                                END DO
+                        END DO
+                END IF
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Random noise                                                                      !
+        !-------------------------------------------------------------------------------------------------!
+
+                IF((.NOT.treal).AND.(rand_pct.GT.0.0))THEN
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * psi_h(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+                END IF
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Write initial wave function to a file                                             !
+        !-------------------------------------------------------------------------------------------------!
+
+                IF(.NOT.treal)THEN
+                        prefix = trim(tzprefix) // 'imag_'
+                ELSE
+                        prefix = trim(tzprefix) // 'real_'
+                ENDIF
+
+                ! OPEN(UNIT=25, FILE = trim(prefix) // 'den1d_x_0000.txt', STATUS='UNKNOWN')
+                !         DO ix=1, nx
+                !                 WRITE(25,*) x(ix)*aho, REAL(psi_h(ix,ny/2+1,nz/2+1))**2/aho**3
+                !         END DO
+                ! CLOSE(25)
+
+                ! OPEN(UNIT=26, FILE = trim(prefix) // 'den1d_y_0000.txt', STATUS='UNKNOWN')
+                !         DO iy=1,ny
+                !                 WRITE(26,*) y(iy)*aho, REAL(psi_h(nx/2+1,iy,nz/2+1))**2/aho**3
+                !         END DO
+                ! CLOSE(26)
+
+                ! OPEN(UNIT=27, FILE = trim(prefix) // 'den1d_z_0000.txt', STATUS='UNKNOWN')
+                !         DO iz=1,nz
+                !                 WRITE(27,*) z(iz)*aho, REAL(psi_h(nx/2+1,ny/2+1,iz))**2/aho**3
+                !         END DO
+                ! CLOSE(27)
+
+                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'den2d_xy_', iter0/itmod, '.vtk'
+                OPEN(UNIT=28, FILE=filet, STATUS='UNKNOWN')
+                        WRITE(28,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
+                        WRITE(28,3) nx*ny, "density_xy"
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        WRITE(28, "(e20.10E3)", ADVANCE='NO') ABS(psi_h(ix,iy,nz/2+1))**2/aho**3
+                                END DO
+                                WRITE(28,*)
+                        END DO
+                CLOSE(28)
+
+                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'den2d_xz_', iter0/itmod, '.vtk'
+                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
+                        WRITE(25,2) nx, nz, 1, -xmax*aho, -zmax*aho, 0.0,  dx*aho, dz*aho, 0.0
+                        WRITE(25,3) nx*nz, "density_xz"
+                        DO iz=1, nz
+                                DO ix=1, nx
+                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') ABS(psi_h(ix,ny/2+1,iz))**2/aho**3
+                                END DO
+                                WRITE(25,*)
+                        END DO
+                CLOSE(25)
+
+                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'n2d_xy_', iter0/itmod, '.vtk'
+                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
+                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
+                        WRITE(25,3) nx*ny, "n_xy"
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        aux = 0.D0
+                                        DO iz=1, nz
+                                                aux = aux + ABS(psi_h(ix,iy,iz))**2
+                                        END DO
+                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux*dz/aho**2
+                                END DO
+                                WRITE(25,*)
+                        END DO
+                CLOSE(25)
+
+                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'phase_xy_', iter0/itmod, '.vtk'
+                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
+                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
+                        WRITE(25,3) nx*ny, "phase_xy"
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                                        aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                                        phase(ix,iy,1) = ATAN2(aux2,aux1)
+
+                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+
+                                        IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                                                aux = 0.
+                                        ELSE
+                                                aux = phase(ix,iy,1)
+                                        END IF
+
+                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux
+                                END DO
+                                WRITE(25,*)
+                        END DO
+                CLOSE(25)
+
+                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'phgrad_xy_', iter0/itmod, '.vtk'
+                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
+                        WRITE(25,2) nx-1, ny-1, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
+                        WRITE(25,3) (nx-1)*(ny-1), "velocity_modulus_xy"
+                        DO iy=1, ny-1
+                                DO ix=1, nx-1
+                                        aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                                        aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                                        ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                                        ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                                        aux4 = aux1*aux1 + aux2*aux2
+                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux4
+                                END DO
+                                WRITE(25,*)
+                        END DO
+                CLOSE(25)
+
+                ! Wf has been initialized on pinned memory. Now copy it to the GPU
+
+                psi_d = psi_h
+                mu_d = 0.D0
+                en_d = 0.D0
+                hpsi = 0.D0
+                hpsi_en = 0.D0
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Initialize FFTs                                                                   !
+        !-------------------------------------------------------------------------------------------------!
+
+                ! Mesh in Fourier space
+
+                kxmax = 1.D0/(2.D0*dx)
+                kymax = 1.D0/(2.D0*dy)
+                kzmax = 1.D0/(2.D0*dz)
+
+                dkx = 1.D0/(nx*dx)
+                dky = 1.D0/(ny*dy)
+                dkz = 1.D0/(nz*dz)
+
+                DO ix=1,nx/2+1
+                        kx(ix)=(ix-1)*dkx
+                END DO
+                DO ix=nx/2+2,nx
+                        kx(ix)=-kxmax+(ix-(nx/2+1))*dkx
+                END DO
+
+                DO iy=1,ny/2+1
+                        ky(iy)=(iy-1)*dky
+                END DO
+                DO iy=ny/2+2,ny
+                        ky(iy)=-kymax+(iy-(ny/2+1))*dky
+                END DO
+
+                DO iz=1,nz/2+1
+                        kz(iz)=(iz-1)*dkz
+                END DO
+                DO iz=nz/2+2,nz
+                        kz(iz)=-kzmax+(iz-(nz/2+1))*dkz
+                END DO
+
+                ! Fourier transform of the dipole-dipole interaction. Notice the the zero-momentum component is zero
+                ! (the average ddi over a certain volume vanishes)
+
+                DO iz=1,nz
+                        aux = twopi*kz(iz)
+                        DO iy=1,ny
+                                DO ix=1,nx/2+1
+                                        aux1 = twopi*SQRT(kx(ix)**2+ky(iy)**2+kz(iz)**2)
+                                        IF(aux1.LT.1.E-6)THEN
+                                                vtilde_h(ix,iy,iz)=0.D0
+                                        ELSE
+                                                vtilde_h(ix,iy,iz)=12.D0*pi*a_dd*((aux/aux1)**2-1.D0/3.D0)
+                                        END IF
+                                END DO
+                        END DO
+                END DO
+
+                vtilde = vtilde_h
+
+                ! FFT-Plans for the calculation of the dipole-dipole mean field potential
+
+                cufft_stat = cufftPlan3d(planfw,nz,ny,nx,CUFFT_D2Z)
+                cufft_stat = cufftPlan3d(planbk,nz,ny,nx,CUFFT_Z2D)
+
+                ! FFT-Plan for the calculation of the derivatives
+
+                kx_d = kx; ky_d = ky; kz_d = kz
+
+                cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
+
+                ! Initialize the LHY correction
+
+                ntheta = 1000
+                dtheta = pi/(ntheta-1)
+
+                csum = (0.D0,0.D0)
+                DO itheta=1, ntheta
+
+	                theta = (itheta-1) * dtheta
+			caux = (1.D0 + (a_dd/a) * (3.D0 * COS(theta)**2 - 1.D0))**5
+			caux = SQRT(caux)
+			csum = csum + SIN(theta)*caux
+
+		END DO
+
+		csum = csum*dtheta
+		feps = DREAL(csum)
+		gammaeps = (64*SQRT(pi)/(3.D0)) * SQRT(a**5) * feps
+
+
+103 FORMAT(5(1x,e17.10))
+
+2 FORMAT('# vtk DataFile Version 3.0'/&
+         '# This is a very nice data file'/&
+         'ASCII'/&
+         'DATASET STRUCTURED_POINTS'/&
+         'DIMENSIONS', 3(1x,i5)/&
+         'ORIGIN', 3(1x,e20.10E3)/&
+         'SPACING', 3(1x,e20.10E3))
+
+3 FORMAT('POINT_DATA ',i8/&
+         'SCALARS ', (a), ' double'/&
+         'LOOKUP_TABLE default')
+
+        END SUBROUTINE
+
+END MODULE
