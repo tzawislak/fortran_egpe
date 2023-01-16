@@ -33,13 +33,13 @@
  trotate = .false.
  trotateVext = .false.
  omega = 18.D0
- tlz = .true.
- tlz_xy = .false.
+ tlz = .true.           !TZ calculate angular momentum in real time evolution
+ tlz_xy = .false.       !TZ calculate angular momentum in XY placne, real time evolution
 
  tpi_soliton = .false.
  tpi_vortex = .false.
 
- tramp = .true.
+ tramp = .false.        !TZ ramp in real time evolution
  a0 = 110.D0
  af = 94.D0
  tf = 100.D0
@@ -47,8 +47,8 @@
  tvortex = .false.
  omegaf = 0.D0
 
- tlhy = .true.
- beta = 0.9D0
- npot = 2
+ tlhy = .true.  !TZ unused
+ beta = 0.9D0  !TZ a kind of mixing param
+ npot = 2      !TZ power of a external potential
 
 /

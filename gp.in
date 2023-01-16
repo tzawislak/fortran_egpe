@@ -2,7 +2,7 @@
  tzprefix = test/test_
  treal = .false.
 
- npart = 50000
+ npart = 5000
  mass = 163.9291748D0
 
  a = 110.D0
@@ -37,7 +37,7 @@
  trotate = .false.
  trotateVext = .true.
  omega = 18.D0
- tlz = .true.
+ tlz = .false.
  tlz_xy = .false.
 
  tpi_soliton = .false.

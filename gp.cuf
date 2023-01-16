@@ -41,8 +41,8 @@ PROGRAM gp
         !               IMAGINARY TIME                                                                    !
         !-------------------------------------------------------------------------------------------------!
 
-                OPEN(UNIT=27, FILE=trim(tzprefix) // 'gp.out', STATUS='UNKNOWN')
-                        WRITE(27,*) '   Iter           Norm                 Chem               Energy'
+                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='UNKNOWN')
+                        WRITE(27,*) '   Iter           Norm                 Chem               Energy               dE'
                 CLOSE(27)
 
                 dt = dt*omho/1000
@@ -137,67 +137,60 @@ PROGRAM gp
 
                                 imod = (iter + iter0) / itmod
 
-                                WRITE(filet, FMT='(a,i0.4,a)') trim(tzprefix) // "imag_den2d_xy_", imod, '.vtk'
-                                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
-                                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                                        WRITE(25,3) nx*ny, "density_xy"
+                                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'density_', imod, '.wdat'
+                                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                                DO iz=1, nz
                                         DO iy=1, ny
                                                 DO ix=1, nx
-                                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') ABS(psi_h(ix,iy,nz/2+1))**2/aho**3
+                                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
                                                 END DO
-                                                WRITE(25,*)
                                         END DO
+                                END DO
                                 CLOSE(25)
 
-                                WRITE(filet, FMT='(a,i0.4,a)') trim(tzprefix) // "imag_phase_xy_", imod, '.vtk'
-                                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
-                                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                                        WRITE(25,3) nx*ny, "phase_xy"
-                                        DO iy=1, ny
-                                                DO ix=1, nx
-                                                        aux1 = REAL(psi_h(ix,iy,nz/2+1))
-                                                        aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
-                                                        phase(ix,iy,1) = ATAN2(aux2,aux1)
+                                WRITE(filet, FMT='(a,i0.4,a)') trim(tzprefix) // "phase_xy_", imod, '.wdat'
+                                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                                                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                                                phase(ix,iy,1) = ATAN2(aux2,aux1)
 
-                                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
-                                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
-                                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+                                                ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                                ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                                ! phase(ix,iy,2) = ATAN2(aux4,aux3)
 
-                                                        IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
-                                                                aux = 0.
-                                                        ELSE
-                                                                aux = phase(ix,iy,1)
-                                                        END IF
+                                                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                                                        aux = 0.
+                                                ELSE
+                                                        aux = phase(ix,iy,1)
+                                                END IF
 
-                                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux
-                                                END DO
-                                                WRITE(25,*)
+                                                WRITE(25) aux
                                         END DO
+                                END DO
                                 CLOSE(25)
 
-                                WRITE(filet, FMT='(a,i0.4,a)') trim(tzprefix) // "imag_phgrad_xy_", imod, '.vtk'
-                                OPEN(UNIT=25, FILE=filet, STATUS='UNKNOWN')
-                                        WRITE(25,2) nx-1, ny-1, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                                        WRITE(25,3) (nx-1)*(ny-1), "velocity_modulus_xy"
-                                        DO iy=1, ny-1
-                                                DO ix=1, nx-1
-                                                        aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
-                                                        aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
-                                                        ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
-                                                        ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
-                                                        aux4 = aux1*aux1 + aux2*aux2
-                                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux4
-                                                END DO
-                                                WRITE(25,*)
+                                WRITE(filet, FMT='(a,i0.4,a)') trim(tzprefix) // "phgrad_xy_", imod, '.wdat'
+                                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                                DO iy=1, ny-1
+                                        DO ix=1, nx-1
+                                                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                                                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                                                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                                                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                                                aux4 = aux1*aux1 + aux2*aux2
+                                                WRITE(25) aux4
                                         END DO
+                                END DO
                                 CLOSE(25)
 
                                 mu_h = mu_d
                                 en_h = en_d
                                 norm_h = norm_d
 
-                                OPEN(UNIT=27, FILE=trim(tzprefix) // 'gp.out', STATUS='OLD', ACCESS='APPEND')
-                                        WRITE(27, FMT='(i8,(1x,e14.6),2(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h
+                                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
                                 CLOSE(27)
 
                         END IF
@@ -216,106 +209,73 @@ PROGRAM gp
                 psi_h = psi_d
                 mu_h = mu_d
 
-                OPEN(UNIT=28, FILE = trim(tzprefix) // 'psi_final.dat', STATUS='UNKNOWN') ! This is the full wave function
-                        WRITE(28,*) psi_h, mu_h
-                CLOSE(28)
-
-                ! OPEN(UNIT=25, FILE = 'imag_final_den1d_x.txt', STATUS='UNKNOWN')
-                !         DO ix=1, nx
-                !                 WRITE(25,*) x(ix)*aho, ABS(psi_h(ix,ny/2+1,nz/2+1))**2/aho**3
-                !         END DO
-                ! CLOSE(25)
-
-                ! OPEN(UNIT=25, FILE = 'imag_final_den1d_y.txt', STATUS='UNKNOWN')
-                !         DO iy=1, ny
-                !                 WRITE(25,*) y(iy)*aho, ABS(psi_h(nx/2+1,iy,nz/2+1))**2/aho**3
-                !         END DO
-                ! CLOSE(25)
-
-                ! OPEN(UNIT=25, FILE = 'imag_final_den1d_z.txt', STATUS='UNKNOWN')
-                !         DO iz=1, nz
-                !                 WRITE(25,*) z(iz)*aho, ABS(psi_h(nx/2+1,ny/2+1,iz))**2/aho**3
-                !         END DO
-                ! CLOSE(25)
-
-                OPEN(UNIT=25, FILE = trim(tzprefix) // 'imag_final_den2d_xy.vtk', STATUS='UNKNOWN')
-                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                        WRITE(25,3) nx*ny, "density_xy"
+                WRITE(filet, FMT='(a)') trim(prefix) // 'psi_final.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iz=1, nz
                         DO iy=1, ny
                                 DO ix=1, nx
-                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') ABS(psi_h(ix,iy,nz/2+1))**2/aho**3
+                                        WRITE(1) psi_h(ix,iy,iz)
                                 END DO
-                                WRITE(25,*)
                         END DO
+                END DO
                 CLOSE(25)
 
-                OPEN(UNIT=25, FILE = trim(tzprefix) // 'imag_final_n2d_xy.vtk', STATUS='UNKNOWN')
-                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                        WRITE(25,3) nx*ny, "n_xy"
+                WRITE(filet, FMT='(a)') trim(prefix) // 'density_final.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iz=1, nz
                         DO iy=1, ny
                                 DO ix=1, nx
-                                        aux = 0.D0
-                                        DO iz=1, nz
-                                             aux = aux + ABS(psi_h(ix,iy,iz))**2
-                                        END DO
-                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux*dz/aho**2
+                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
                                 END DO
-                                WRITE(25,*)
                         END DO
+                END DO
                 CLOSE(25)
 
-                OPEN(UNIT=25, FILE = trim(tzprefix) // 'imag_final_den2d_xz.vtk', STATUS='UNKNOWN')
-                        ! output is written in xy plane because it is the default view in Visit
-                        WRITE(25,2) nx, nz, 1, -xmax*aho, -zmax*aho, 0.0,  dx*aho, dz*aho, 0.0
-                        WRITE(25,3) nx*nz, "density_xz"
-                        DO iz=1, nz
-                                DO ix=1, nx
-                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') ABS(psi_h(ix,ny/2+1,iz))**2/aho**3
-                                END DO
-                                WRITE(25,*)
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy_final.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iy=1, ny
+                        DO ix=1, nx
+                                aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                                phase(ix,iy,1) = ATAN2(aux2,aux1)
+
+                                ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+
+                                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                                        aux = 0.
+                                ELSE
+                                        aux = phase(ix,iy,1)
+                                END IF
+
+                                WRITE(25) aux
                         END DO
+                END DO
                 CLOSE(25)
 
-                OPEN(UNIT=25, FILE = trim(tzprefix) // 'imag_final_phase_xy.vtk', STATUS='UNKNOWN')
-                        WRITE(25,2) nx, ny, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                        WRITE(25,3) nx*ny, "phase_xy"
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        aux1 = REAL(psi_h(ix,iy,nz/2+1))
-                                        aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
-                                        phase(ix,iy,1) = ATAN2(aux2,aux1)
-
-                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
-                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
-                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
-
-                                        IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
-                                                aux = 0.
-                                        ELSE
-                                                aux = phase(ix,iy,1)
-                                        END IF
-
-                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux
-                                END DO
-                                WRITE(25,*)
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy_final.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iy=1, ny-1
+                        DO ix=1, nx-1
+                                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                                aux4 = aux1*aux1 + aux2*aux2
+                                WRITE(25) aux4
                         END DO
+                END DO
                 CLOSE(25)
 
-                OPEN(UNIT=25, FILE = trim(tzprefix) // 'imag_final_phgrad_xy.vtk', STATUS='UNKNOWN')
-                        WRITE(25,2) nx-1, ny-1, 1, -xmax*aho, -ymax*aho, 0.0,  dx*aho, dy*aho, 0.0
-                        WRITE(25,3) (nx-1)*(ny-1), "velocity_modulus_xy"
-                        DO iy=1, ny-1
-                                DO ix=1, nx-1
-                                        aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
-                                        aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
-                                        ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
-                                        ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
-                                        aux4 = aux1*aux1 + aux2*aux2
-                                        WRITE(25, "(e20.10E3)", ADVANCE='NO') aux4
-                                END DO
-                                WRITE(25,*)
-                        END DO
-                CLOSE(25)
+
+                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_h - en_prev)
+                CLOSE(27)
+
+
+
+               
 
                 !-------------------------------------------------------------------------------------------------!
                 !               Eventually calculate the moment of inertia and the deformation parameter          !
