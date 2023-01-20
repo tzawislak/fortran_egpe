@@ -23,7 +23,7 @@
  dt = 0.004D0       !TZ real/imag time step (WARNING! May be fragile to the lattice size)
  niter = 750000     !TZ max number of iterations (Need of implementation of a threshold condition)
  itmod = 500        !TZ writes output every itmod iterations
- itmod_wf = 100000
+ itmod_wf = 100000  !TZ only in real
  time0 = 200.D0
  iter0 = 50000
 

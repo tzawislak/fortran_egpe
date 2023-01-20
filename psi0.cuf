@@ -9,7 +9,6 @@ MODULE psi0
         COMPLEX    (KIND=8), ALLOCATABLE, PINNED :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
                                                     asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
         REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
-        REAL       (KIND=8)                      :: epsilon_e
         COMPLEX    (KIND=8), ALLOCATABLE, DEVICE :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
                                                     vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
                                                     psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
@@ -20,6 +19,8 @@ MODULE psi0
                                                     asc_d(:,:,:), gammaeps_d(:,:,:)
         INTEGER                                  :: planfw, planbk, cufft_stat, plan_deriva
         CHARACTER  (len = 32)                    :: tzprefix
+        REAL       (KIND=8)                      :: epsilon_e
+
         CONTAINS
 
 !-------------------------------------------------------------------------------------------------!
@@ -75,7 +76,7 @@ MODULE psi0
 
                 IMPLICIT NONE
 
-                REAL    (KIND=8) :: xm, ym, zm, aux, aux1, a1, a2, raux, epsilon_e
+                REAL    (KIND=8) :: xm, ym, zm, aux, aux1, a1, a2, raux
                 INTEGER          :: nx_old
 
                 INTEGER          :: ix, iy, iz
@@ -433,7 +434,7 @@ MODULE psi0
         !               Write external potential to a file                                                !
         !-------------------------------------------------------------------------------------------------!
                 
-                OPEN(UNIT=25, FILE= trim(tzprefix) //'Vext.wdat', STATUS='replace', FORM='unformatted', access='stream')
+                OPEN(UNIT=25, FILE= trim(tzprefix) //'vext.wdat', STATUS='replace', FORM='unformatted', access='stream')
                         WRITE(25) Vext_h
                 CLOSE(25)
 
@@ -496,24 +497,18 @@ MODULE psi0
         !               Write initial wave function to a file                                             !
         !-------------------------------------------------------------------------------------------------!
 
-                IF(.NOT.treal)THEN
-                        prefix = trim(tzprefix) // 'i_'
-                ELSE
-                        prefix = trim(tzprefix) // 'r_'
-                ENDIF
-
-                WRITE(filet, FMT='(a)') trim(prefix) // 'psi_init.wdat'
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
                 OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
                 DO iz=1, nz
                         DO iy=1, ny
                                 DO ix=1, nx
-                                        WRITE(1) psi_h(ix,iy,iz)
+                                        WRITE(25) psi_h(ix,iy,iz)
                                 END DO
                         END DO
                 END DO
                 CLOSE(25)
               
-                WRITE(filet, FMT='(a,i0.4,a)') trim(prefix) // 'density_', iter0/itmod, '.wdat'
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
                 OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
                 DO iz=1, nz
                         DO iy=1, ny
@@ -524,6 +519,47 @@ MODULE psi0
                 END DO
                 CLOSE(25)
 
+                IF(treal) THEN
+                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
+                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                        !DO iy=1, ny
+                        !        DO ix=1, nx
+                        !                aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                        !                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                        !                phase(ix,iy,1) = ATAN2(aux2,aux1)
+
+                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+
+                        !                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                                                aux = 0.
+                        !                ELSE
+                                                aux = phase(ix,iy,1)
+                        !                END IF
+
+                        !                WRITE(25) aux
+                        !        END DO
+                        !END DO
+                        !CLOSE(25)
+
+                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
+                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                        !DO iy=1, ny-1
+                        !        DO ix=1, nx-1
+                        !                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                        !                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                        !                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                        !                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                        !                aux4 = aux1*aux1 + aux2*aux2
+                        !                WRITE(25) aux4
+                        !        END DO
+                        !END DO
+                        !CLOSE(25)
+
+                END IF
+
+
                 ! Wf has been initialized on pinned memory. Now copy it to the GPU
 
                 psi_d = psi_h
@@ -532,38 +568,8 @@ MODULE psi0
                 hpsi = 0.D0
                 hpsi_en = 0.D0
 
-        !-------------------------------------------------------------------------------------------------!
-        !               Create a .wtxt file and specify all variables and constants                       !
-        !-------------------------------------------------------------------------------------------------!
-                !--- Create an wtxt file with all relevant metadata ---!
-                OPEN(UNIT=28, FILE='psi.wtxt', STATUS='unknown')
-                        WRITE(28, 200) nx, ny, nz, dx, dy, dz, 3, trim(tzprefix), 1
-                
-                        WRITE(28, 201) 0.D0, dt
-                        
-
-                        !--- Write variables ---!
-                        WRITE(28, '(a)') '# tag                  name                    type                    unit                  format'
-                        WRITE(28, '(a)') 'var               psi                      real                    none                    fdat'
-
-                        WRITE(28, '(a)') ''
-                        !--- Write constants ---!
-                        WRITE(28, '(a)') '# tag                  name                   value                    unit'
-                        WRITE(28, 202) 'hbar', 0.6347*1.E5, '?/'
-                        WRITE(28, 202) 'npart', npart, 'none'
-                        WRITE(28, 202) 'mass', mass, 'u'
-                        WRITE(28, 202) 'abohr', abohr, '\mu_m'
-                        WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
-                        WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
-                        WRITE(28, 202) 'omx', omx, '2\pi'
-                        WRITE(28, 202) 'omy', omy, '2\pi'
-                        WRITE(28, 202) 'omz', omz, '2\pi'
-                         
-
-                CLOSE(28)
-
-
-
+                ncycle=1
+                CALL WRITEWTXT
         !-------------------------------------------------------------------------------------------------!
         !               Initialize FFTs                                                                   !
         !-------------------------------------------------------------------------------------------------!
@@ -648,6 +654,47 @@ MODULE psi0
 		feps = DREAL(csum)
 		gammaeps = (64*SQRT(pi)/(3.D0)) * SQRT(a**5) * feps
 
+        END SUBROUTINE
+
+        SUBROUTINE WRITEWTXT
+        !-------------------------------------------------------------------------------------------------!
+        !               Create a .wtxt file and specify all variables and constants                       !
+        !-------------------------------------------------------------------------------------------------!
+                !--- Create an wtxt file with all relevant metadata ---!
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'info.wtxt'
+                OPEN(UNIT=28, FILE=filet, STATUS='unknown')
+                        WRITE(28, 200) nx, ny, nz, dx, dy, dz, 3, trim(tzprefix), ncycle
+                
+                        WRITE(28, 201) 0.D0, dt
+                        
+
+                        !--- Write variables ---!
+                        WRITE(28, '(a)') '# tag                  name                    type                    unit                  format'
+                        WRITE(28, '(a)') 'var               psi                      complex                    none                    wdat'
+                        WRITE(28, '(a)') 'var               density                  real                    none                    wdat'
+                       ! WRITE(28, '(a)') 'var               phase_xy                 real                       none                    wdat'
+                       ! WRITE(28, '(a)') 'var               phgrad_xy                real                       none                    wdat'
+                        WRITE(28, '(a)') 'var               vext                     complex                    none                    wdat'
+
+                        
+                        
+                        WRITE(28, '(a)') ''
+                        !--- Write constants ---!
+                        WRITE(28, '(a)') '# tag                  name                   value                    unit'
+                        WRITE(28, 202) 'hbar', 0.6347*1.E5, '?/'
+                        WRITE(28, 202) 'npart', npart, 'none'
+                        WRITE(28, 202) 'mass', mass, 'u'
+                        WRITE(28, 202) 'abohr', abohr, '\mu_m'
+                        WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
+                        WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
+                        WRITE(28, 202) 'omx', omx, '2\pi'
+                        WRITE(28, 202) 'omy', omy, '2\pi'
+                        WRITE(28, 202) 'omz', omz, '2\pi'
+                        WRITE(28, 202) 'aho', aho, '\?'
+                        
+                         
+
+                CLOSE(28)
 
 
 200 FORMAT(     /&

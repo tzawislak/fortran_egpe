@@ -16,7 +16,7 @@ MODULE constants
                                       hbox, rpoly, hbar=0.63507799*1.E5, theta_sc, omega_pert, lambda, time
         COMPLEX (KIND=8)           :: ci = (0.D0,1.D0), caux, csum
         INTEGER                    :: nx, ny, nz, iter, niter, itmod, itmod_wf, ndevice, iter0, &
-                                      ntheta, itheta, iaux1, iaux2, iaux3, npot, nvert
+                                      ntheta, itheta, iaux1, iaux2, iaux3, npot, nvert, ncycle
         LOGICAL                    :: treal, read_psi, trotate, trotateVext, tlhy, tvortex, &
                                       tpi_soliton, tpi_vortex, tpi_quadrupole, tramp, &
                                       texpansion, tbox, tnpotential, tcyl, tpoly, tscissor, tlz, tlz_xy

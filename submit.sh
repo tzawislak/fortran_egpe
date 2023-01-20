@@ -1,17 +1,17 @@
 #!/bin/bash
 
 
-PRFX="test"
+PRFX="resbuffer"
 mkdir -p $PRFX
-PRFX="$PRFX/t1"
+PRFX="$PRFX/arxiv2108.02682_"
 
 
 # substitute the prefix in the input file
-sed -i "s# tzprefix = .*# tzprefix = ${PRFX}#" gp.in
+sed -i "s# tzprefix = .*# tzprefix = \"${PRFX}\"#" gp.in
 
 # create a reproducibility pack for each run
-tar -cvf ${PRFX}_repro.tar gp.in *cuf Makefile submit.sh
+tar -cvf ${PRFX}repro.tar gp.in *cuf Makefile submit.sh q_script.sh
 
 # run the code
 #qsub q_script.sh
-#./gpgpu.x < gp.i
+./gpgpu.x < gp.in

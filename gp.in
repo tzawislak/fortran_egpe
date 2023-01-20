@@ -2,34 +2,33 @@
  tzprefix = test/test_
  treal = .false.
 
- npart = 5000
+ npart = 63000
  mass = 163.9291748D0
 
- a = 110.D0
- a_dd = 132.D0
+ a = 88.D0
+ a_dd = 130.8D0
 
- omx = 20.D0
- omy = 20.D0
- omz = 100.D0
+ omx = 33.D0
+ omy = 110.D0
+ omz = 167.D0
 
- xmax = 18.D0
- ymax = 18.D0
- zmax = 18.D0
+ xmax = 15.D0
+ ymax = 12.D0
+ zmax = 8.D0
 
  nx = 64
  ny = 64
- nz = 16
+ nz = 32
 
 
 
  dt = 0.004D0
- niter = 750000
+ niter = 1000
  epsilon_e = 1E-6
 
- itmod = 500
- itmod_wf = 100000
- time0 = 200.D0
- iter0 = 50000
+ itmod = 2
+ time0 = 0.D0
+ iter0 = 0
 
  read_psi = .false.
  rand_pct = 0.0D0
