@@ -1,0 +1,25 @@
+MODULE machine
+
+	!	Specify GPU / CPU settings here
+	! 	CHOOSE ONLY ONE FROM THE TWO!
+	!	IF NONE IS CHOSEN, REGULAR, SINGLE-THREAD CALCULATION WILL PROCEED
+	!	Comment this line if you cannot use GPUs
+	#define USEGPU
+	#define OPENMP
+
+
+	CONTAINS
+
+	! Things to replace:
+	! 1. !$cuf kernel do(3) <<<*,*>>>
+	! 2. cufftExecZ2Z(plan_deriva, psi_d, psitilde, CUFFT_FORWARD)
+	! 3. cufftPlan3d(planfw,nz,ny,nx,CUFFT_D2Z)
+
+	! DEVICE in definitions of variables?
+
+
+
+
+
+
+END MODULE

@@ -1,8 +1,10 @@
 MODULE psi0
 
         USE constants
-        USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
-
+        USE machine
+        #ifdef USEGPU
+                USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
+        #endif
         IMPLICIT NONE
 
 
@@ -497,69 +499,11 @@ MODULE psi0
         !               Write initial wave function to a file                                             !
         !-------------------------------------------------------------------------------------------------!
 
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
-                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) psi_h(ix,iy,iz)
-                                END DO
-                        END DO
-                END DO
-                CLOSE(25)
+                CALL WRITEPSI
               
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
-                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
-                                END DO
-                        END DO
-                END DO
-                CLOSE(25)
+                CALL WRITEOBSERVABLES
 
-                IF(treal) THEN
-                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
-                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                        !DO iy=1, ny
-                        !        DO ix=1, nx
-                        !                aux1 = REAL(psi_h(ix,iy,nz/2+1))
-                        !                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
-                        !                phase(ix,iy,1) = ATAN2(aux2,aux1)
-
-                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
-                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
-                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
-
-                        !                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
-                                                aux = 0.
-                        !                ELSE
-                                                aux = phase(ix,iy,1)
-                        !                END IF
-
-                        !                WRITE(25) aux
-                        !        END DO
-                        !END DO
-                        !CLOSE(25)
-
-                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
-                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                        !DO iy=1, ny-1
-                        !        DO ix=1, nx-1
-                        !                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
-                        !                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
-                        !                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
-                        !                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
-                        !                aux4 = aux1*aux1 + aux2*aux2
-                        !                WRITE(25) aux4
-                        !        END DO
-                        !END DO
-                        !CLOSE(25)
-
-                END IF
-
-
+                
                 ! Wf has been initialized on pinned memory. Now copy it to the GPU
 
                 psi_d = psi_h
@@ -654,6 +598,75 @@ MODULE psi0
 		feps = DREAL(csum)
 		gammaeps = (64*SQRT(pi)/(3.D0)) * SQRT(a**5) * feps
 
+        END SUBROUTINE
+
+        SUBROUTINE WRITESTATUS
+                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
+                CLOSE(27)
+        END SUBROUTINE
+
+        SUBROUTINE WRITEPSI
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iz=1, nz
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        WRITE(25) psi_h(ix,iy,iz)
+                                END DO
+                        END DO
+                END DO
+                CLOSE(25)
+        END SUBROUTINE
+
+        SUBROUTINE WRITEOBSERVABLES
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
+                OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                DO iz=1, nz
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                                END DO
+                        END DO
+                END DO
+                CLOSE(25)
+
+                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
+                !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                !DO iy=1, ny
+                !        DO ix=1, nx
+                !                aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                !                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                !                phase(ix,iy,1) = ATAN2(aux2,aux1)
+                !
+                                ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+                !
+                !                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                !                        aux = 0.
+                !                ELSE
+                !                       aux = phase(ix,iy,1)
+                !                END IF
+                !
+                !                WRITE(25) aux
+                !        END DO
+                !END DO
+                !CLOSE(25)
+
+                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
+                !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                !DO iy=1, ny-1
+                !        DO ix=1, nx-1
+                !                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                !                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                !                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                !                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                !                aux4 = aux1*aux1 + aux2*aux2
+                !                WRITE(25) aux4
+                !        END DO
+                !END DO
+                !CLOSE(25)
         END SUBROUTINE
 
         SUBROUTINE WRITEWTXT
