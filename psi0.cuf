@@ -18,8 +18,8 @@ MODULE psi0
                                                     kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
                                                     asc_d(:,:,:), gammaeps_d(:,:,:)
         INTEGER                                  :: planfw, planbk, cufft_stat, plan_deriva
-        CHARACTER  (len = 32)                    :: tzprefix
-        REAL       (KIND=8)                      :: epsilon_e
+        CHARACTER  (len = 256)                   :: tzprefix
+        REAL       (KIND=8)                      :: epsilon_e, ringRho
 
         CONTAINS
 
@@ -96,7 +96,8 @@ MODULE psi0
                                  tpi_vortex, tramp, texpansion, a0, af, time0, iter0, &
                                  delta_omega, nu, tbox, alphax, alphay, alphaz, &
                                  npot, hbox, tcyl, tpoly, nvert, rpoly, &
-                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e 
+                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e, &
+                                 ringRho, tring
 
 
                 READ(UNIT=5, NML=input)
@@ -223,7 +224,7 @@ MODULE psi0
                 ! Random numbers
                 ALLOCATE(randxyz(nx,ny,nz))
                 ALLOCATE(randx(nx))
-                seedx = 9487202
+                seedx = 9487203
 
                 CALL random_seed(put=seedx)
                 CALL random_number(randxyz)
@@ -262,61 +263,14 @@ MODULE psi0
                                 END DO
                         END DO
 
-                ! Box potential
-                ELSE IF(tbox)THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF( ( (x(ix).LE.(alphax/aho)).AND.(x(ix).GE.((-alphax/aho)) ) ).AND. &
-                                                    ( (y(iy).LE.(alphay/aho)).AND.(y(iy).GE.((-alphay/aho)) ) ).AND. &
-                                                    ( (z(iz).LE.(alphaz/aho)).AND.(z(iz).GE.((-alphaz/aho)) ) ) )THEN
-                                                        psi_h(ix,iy,iz) = (1.D0+0.1D0*randxyz(ix,iy,iz)) * npart/(8.0*xmax*ymax*zmax)
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
-                ! Cylindric potential
-                ELSE IF(tcyl)THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF(SQRT(x(ix)**2+y(iy)**2).LE.(alphax/aho))THEN
-                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
-                                                ELSE
-                                                        psi_h(ix,iy,iz) = 0.D0
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
-                ! Polynomial potential
-                ELSE IF (tpoly) THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.1)THEN
-                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
-                                                ELSE
-                                                        psi_h(ix,iy,iz) = 0.D0
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
                 ELSE
 
                 ! Harmonic potential
+                        print *, "# psi0: 3D gaussian init"
                         DO iz=1, nz
                                 DO iy=1, ny
                                         DO ix=1, nx
-                                                !psi_h(ix,iy,iz) = (1.D0 + 0.0*(randxyz(ix,iy,iz))) * EXP(-0.25D0*0.1*((x(ix)/ax)**2+(y(iy)/ay)**2+(z(iz)/az)**2))
-                                                !psi_h(ix,iy,iz) = (1.D0 + 0.01D0*(randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
-                                                !psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
-                                                psi_h(ix,iy,iz) = EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
+                                                psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
                                         END DO
                                 END DO
                         END DO
@@ -376,6 +330,22 @@ MODULE psi0
                                 END DO
                         END DO
 
+                ELSE IF(tring)THEN
+                        ! RING potential
+                        print *, "# Ring trap choosen"
+                        ringRho = ringRho / aho
+                        print *, "# rho: ", ringRho
+                        print *, "# rho: ", ringRho/(ax*ay)
+                        DO iz=1,nz
+                        DO iy=1,ny
+                        DO ix=1,nx
+
+                                Vext_h(ix,iy,iz) = 0.5D0 * (((x(ix)/ax**2)**2 + (y(iy)/ay**2)**2)**(0.5) - ringRho/(ax*ay) )**2  + 0.5D0 *(z(iz)/az**2)**2
+                                !Vext_h(ix,iy,iz) =3.125*( ((x(ix))**2 + (y(iy))**2)**(0.5) - 3 )**2  + 7.03125*(z(iz))**2
+
+                        END DO
+                        END DO
+                        END DO
                 ELSE
 
                 ! Harmonic potential
@@ -687,10 +657,11 @@ MODULE psi0
                         WRITE(28, 202) 'abohr', abohr, '\mu_m'
                         WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
                         WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
-                        WRITE(28, 202) 'omx', omx, '2\pi'
-                        WRITE(28, 202) 'omy', omy, '2\pi'
-                        WRITE(28, 202) 'omz', omz, '2\pi'
+                        WRITE(28, 202) 'omx', omx*twopi, '2\pi'
+                        WRITE(28, 202) 'omy', omy*twopi, '2\pi'
+                        WRITE(28, 202) 'omz', omz*twopi, '2\pi'
                         WRITE(28, 202) 'aho', aho, '\?'
+                        WRITE(28, 202) 'ringRho', ringRho, 'aho'
                         
                          
 

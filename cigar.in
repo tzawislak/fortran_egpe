@@ -1,5 +1,5 @@
 &input
- tzprefix = test/test_
+ tzprefix = "resbuffer/cigar"
  treal = .false.
 
  npart = 63000
@@ -26,15 +26,15 @@
  niter = 1000
  epsilon_e = 1E-6
 
- itmod = 2
+ itmod = 100
  time0 = 0.D0
  iter0 = 0
 
  read_psi = .false.
- rand_pct = 0.0D0
+ rand_pct = 0.2D0
 
  trotate = .false.
- trotateVext = .true.
+ trotateVext = .false.
  omega = 18.D0
  tlz = .false.
  tlz_xy = .false.
@@ -42,7 +42,7 @@
  tpi_soliton = .false.
  tpi_vortex = .false.
 
- tramp = .true.
+ tramp = .false.
  a0 = 110.D0
  af = 94.D0
  tf = 100.D0

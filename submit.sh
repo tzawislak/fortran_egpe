@@ -1,17 +1,27 @@
 #!/bin/bash
 
 
-PRFX="resbuffer"
-mkdir -p $PRFX
-PRFX="$PRFX/arxiv2108.02682_"
+INFILE=torus.in
+QSCRIPT=q_script.sh
+DIRPRFX="resbuffer"
 
+mkdir -p $DIRPRFX
+PRFX="$DIRPRFX/noise_arxiv2108.02682_"
+
+echo "Prefix: ${PRFX}"
+echo "IN file: ${INFILE}"
+echo "Q script file: ${QSCRIPT}"
 
 # substitute the prefix in the input file
-sed -i "s# tzprefix = .*# tzprefix = \"${PRFX}\"#" gp.in
+sed -i "s# tzprefix = .*# tzprefix = \"${PRFX}\"#" $INFILE
 
 # create a reproducibility pack for each run
-tar -cvf ${PRFX}repro.tar gp.in *cuf Makefile submit.sh q_script.sh
+tar -cvf ${PRFX}repro.tar $INFILE *cuf Makefile *.sh 
 
 # run the code
-#qsub q_script.sh
-./gpgpu.x < gp.in
+qsub q_script.sh
+#./gpgpu.x < gp.in
+
+
+#cd $DIRPRFX
+#tar -cvf out.tar *.wdat *.wtxt *.out

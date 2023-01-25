@@ -47,7 +47,8 @@ PROGRAM gp
                 CLOSE(27)
 
                 dt = dt*omho/1000
-                en_prev = 0.D0
+                en_prev = 1.D0
+                en_h = 0.D0
 
                 DO iter = 1, niter
 
@@ -114,6 +115,7 @@ PROGRAM gp
                         !-------------------------------------------------------------------------------------------------!
                         !               Calculate the chemical potential and the energy                                   !
                         !-------------------------------------------------------------------------------------------------!
+                        en_prev = en_h
 
                         mu_d = 0.D0
                         en_d = 0.D0
@@ -128,6 +130,8 @@ PROGRAM gp
                                 END DO
                         END DO
 
+                        en_h = en_d
+                        
                         !-------------------------------------------------------------------------------------------------!
                         !               Print some output                                                                 !
                         !-------------------------------------------------------------------------------------------------!
@@ -187,22 +191,25 @@ PROGRAM gp
                                 !CLOSE(25)
 
                                 mu_h = mu_d
-                                en_h = en_d
+                                !en_h = en_d
                                 norm_h = norm_d
 
-                                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
-                                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
-                                CLOSE(27)
+                                
 
                                 ncycle = ncycle + 1     ! this variable is then written to .wtxt file
 
                                 CALL WRITEWTXT
 
                         END IF
+
+                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                                WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_h - en_prev)
+                        CLOSE(27)
+
                         ! Self-consistent loop termination
-                        IF( ABS(en_d - en_prev) .LT. epsilon_e )THEN
+                        IF( ABS(en_h - en_prev) .LT. epsilon_e )THEN
                                 print *, "# End of Self consistent loop"
-                                print *, "# Subsequent Energy Difference: ", ABS(en_d - en_prev)
+                                print *, "# Subsequent Energy Difference: ", ABS(en_h - en_prev)
                                 EXIT
                         END IF
 
