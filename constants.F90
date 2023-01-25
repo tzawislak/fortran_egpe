@@ -1,6 +1,9 @@
 MODULE constants
 
+#if defined(_USE_GPU_)
         USE cudafor
+#endif
+        
 
         IMPLICIT NONE
         REAL    (KIND=8)           :: pi, twopi, mass, npart, dt, rand_pct, &
@@ -18,9 +21,14 @@ MODULE constants
         INTEGER                    :: nx, ny, nz, iter, niter, itmod, itmod_wf, ndevice, iter0, &
                                       ntheta, itheta, iaux1, iaux2, iaux3, npot, nvert, ncycle
         LOGICAL                    :: treal, read_psi, trotate, trotateVext, tlhy, tvortex, &
-                                      tpi_soliton, tpi_vortex, tpi_quadrupole, tramp, &
+                                      tpi_soliton, tpi_vortex, tpi_quadrupole, tramp, tring, &
                                       texpansion, tbox, tnpotential, tcyl, tpoly, tscissor, tlz, tlz_xy
+#if defined(_USE_GPU_)
         REAL    (KIND=8), DEVICE   :: mu_d, en_d, norm_d, normold_d
-        CHARACTER(100)             :: filet, frmt, prefix
+#else
+        REAL    (KIND=8)           :: mu_d, en_d, norm_d, normold_d
+#endif
+        
+        CHARACTER(256)             :: filet, frmt, prefix
 
 END MODULE

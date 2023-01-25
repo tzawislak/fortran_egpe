@@ -1,16 +1,23 @@
 MODULE psi0
 
         USE constants
-        USE machine
-        #ifdef USEGPU
-                USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
-        #endif
+
+#if defined(_USE_GPU_)
+        USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
+#elif defined(_OPENMP_)
         IMPLICIT NONE
+#else 
+        use, intrinsic :: iso_c_binding
+        INCLUDE 'fftw3.f03'
+#endif
 
 
+!----------------------------------------------------------------------------------!       
+!                                USEGPU variables                                  !
+!----------------------------------------------------------------------------------!
+#if defined(_USE_GPU_)
         COMPLEX    (KIND=8), ALLOCATABLE, PINNED :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
                                                     asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
-        REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
         COMPLEX    (KIND=8), ALLOCATABLE, DEVICE :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
                                                     vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
                                                     psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
@@ -20,55 +27,32 @@ MODULE psi0
                                                     kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
                                                     asc_d(:,:,:), gammaeps_d(:,:,:)
         INTEGER                                  :: planfw, planbk, cufft_stat, plan_deriva
-        CHARACTER  (len = 32)                    :: tzprefix
-        REAL       (KIND=8)                      :: epsilon_e
+
+!----------------------------------------------------------------------------------!
+!                                  CPU variables                                   !
+!----------------------------------------------------------------------------------!
+#else 
+        COMPLEX    (KIND=8), ALLOCATABLE         :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
+                                                    asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
+        COMPLEX    (KIND=8), ALLOCATABLE         :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
+                                                    vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
+                                                    psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
+                                                    k1(:,:,:), k2(:,:,:), k3(:,:,:), k4(:,:,:), &
+                                                    psi_old(:,:,:), psi_new(:,:,:)
+        REAL       (KIND=8), ALLOCATABLE         :: rho_d(:,:,:), phi_dd(:,:,:), x_d(:), y_d(:), z_d(:), &
+                                                    kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
+                                                    asc_d(:,:,:), gammaeps_d(:,:,:)
+        type(C_PTR)                              :: planfw, planbk, planDpsi, planDpsiaux, planDhpsi
+
+#endif
+
+        REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
+        CHARACTER  (LEN=256)                     :: tzprefix
+        REAL       (KIND=8)                      :: epsilon_e, ringRho
 
         CONTAINS
 
-!-------------------------------------------------------------------------------------------------!
-!               Polygonal box potentials                                                          !
-!-------------------------------------------------------------------------------------------------!
 
-        INTEGER FUNCTION is_point_inside_polygon(r,nvert,xpoint,ypoint) result(is)
-
-                implicit none
-
-                real(kind=8),intent(in) :: r
-                integer,     intent(in) :: nvert
-                real(kind=8),intent(in) :: xpoint
-                real(kind=8),intent(in) :: ypoint
-
-                real(kind=8),dimension(:),allocatable :: xvert,yvert
-                integer :: iv,jv
-                real(kind=8) :: xp
-
-                allocate(xvert(nvert))
-                allocate(yvert(nvert))
-
-                do iv = 1,nvert
-                        xvert(iv) = r*sin( (iv-1)*twopi/nvert )
-                        yvert(iv) = r*cos( (iv-1)*twopi/nvert )
-                end do
-
-                is = 0
-                iv = 1
-                jv = nvert
-
-                do while (iv <= nvert)
-
-                        xp = (xvert(jv)-xvert(iv))*(ypoint-yvert(iv)) / (yvert(jv)-yvert(iv)) + xvert(iv)
-                        if(     ieor( (yvert(iv).ge.ypoint) , (yvert(jv).ge.ypoint)  ) .and. (xpoint < xp) )then
-                                is = (.not.is)
-                        end if
-
-                        jv = iv
-                        iv = iv + 1
-                end do
-
-                deallocate(xvert(nvert))
-                deallocate(yvert(nvert))
-
-        END FUNCTION
 
 !-------------------------------------------------------------------------------------------------!
 !               Initialization                                                                    !
@@ -98,7 +82,8 @@ MODULE psi0
                                  tpi_vortex, tramp, texpansion, a0, af, time0, iter0, &
                                  delta_omega, nu, tbox, alphax, alphay, alphaz, &
                                  npot, hbox, tcyl, tpoly, nvert, rpoly, &
-                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e 
+                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e, &
+                                 tring, ringRho
 
 
                 READ(UNIT=5, NML=input)
@@ -264,61 +249,14 @@ MODULE psi0
                                 END DO
                         END DO
 
-                ! Box potential
-                ELSE IF(tbox)THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF( ( (x(ix).LE.(alphax/aho)).AND.(x(ix).GE.((-alphax/aho)) ) ).AND. &
-                                                    ( (y(iy).LE.(alphay/aho)).AND.(y(iy).GE.((-alphay/aho)) ) ).AND. &
-                                                    ( (z(iz).LE.(alphaz/aho)).AND.(z(iz).GE.((-alphaz/aho)) ) ) )THEN
-                                                        psi_h(ix,iy,iz) = (1.D0+0.1D0*randxyz(ix,iy,iz)) * npart/(8.0*xmax*ymax*zmax)
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
-                ! Cylindric potential
-                ELSE IF(tcyl)THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF(SQRT(x(ix)**2+y(iy)**2).LE.(alphax/aho))THEN
-                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
-                                                ELSE
-                                                        psi_h(ix,iy,iz) = 0.D0
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
-                ! Polynomial potential
-                ELSE IF (tpoly) THEN
-
-                        DO iz=1, nz
-                                DO iy=1, ny
-                                        DO ix=1, nx
-                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.1)THEN
-                                                        psi_h(ix,iy,iz)=(1.D0+0.0001D0*randxyz(ix,iy,iz))*EXP(-0.5D0*((z(iz)/az)**2))
-                                                ELSE
-                                                        psi_h(ix,iy,iz) = 0.D0
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
-
                 ELSE
 
                 ! Harmonic potential
+                        print *, "# psi0: 3D gaussian init"
                         DO iz=1, nz
                                 DO iy=1, ny
                                         DO ix=1, nx
-                                                !psi_h(ix,iy,iz) = (1.D0 + 0.0*(randxyz(ix,iy,iz))) * EXP(-0.25D0*0.1*((x(ix)/ax)**2+(y(iy)/ay)**2+(z(iz)/az)**2))
-                                                !psi_h(ix,iy,iz) = (1.D0 + 0.01D0*(randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
-                                                !psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
-                                                psi_h(ix,iy,iz) = EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
+                                                psi_h(ix,iy,iz) = (1.D0 + rand_pct * (randxyz(ix,iy,iz))) * EXP(-0.5D0 * 0.1 * ((x(ix)/ax)**2 + (y(iy)/ay)**2 + (z(iz)/az)**2))
                                         END DO
                                 END DO
                         END DO
@@ -377,7 +315,22 @@ MODULE psi0
                                         END DO
                                 END DO
                         END DO
+                ELSE IF(tring)THEN
+                        ! RING potential
+                        print *, "# Ring trap choosen"
+                        ringRho = ringRho / aho
+                        print *, "# rho: ", ringRho
+                        print *, "# rho: ", ringRho/(ax*ay)
+                        DO iz=1,nz
+                        DO iy=1,ny
+                        DO ix=1,nx
 
+                                Vext_h(ix,iy,iz) = 0.5D0 * (((x(ix)/ax**2)**2 + (y(iy)/ay**2)**2)**(0.5) - ringRho/(ax*ay) )**2  + 0.5D0 *(z(iz)/az**2)**2
+                                !Vext_h(ix,iy,iz) =3.125*( ((x(ix))**2 + (y(iy))**2)**(0.5) - 3 )**2  + 7.03125*(z(iz))**2
+
+                        END DO
+                        END DO
+                        END DO
                 ELSE
 
                 ! Harmonic potential
@@ -404,19 +357,6 @@ MODULE psi0
                                 END DO
                         END DO
 
-                END IF
-
-                ! Polynomial potential
-                IF(tpoly)THEN
-                        DO iz=1,nz
-                                DO iy=1,ny
-                                        DO ix=1,nx
-                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.0)THEN
-                                                        Vext_h(ix,iy,iz) = Vext_h(ix,iy,iz) + hbox
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
                 END IF
 
                 ! Rotate the trap for the calculation of the scissors mode
@@ -568,16 +508,24 @@ MODULE psi0
 
                 vtilde = vtilde_h
 
+                
+#if defined(_USE_GPU_)
                 ! FFT-Plans for the calculation of the dipole-dipole mean field potential
-
                 cufft_stat = cufftPlan3d(planfw,nz,ny,nx,CUFFT_D2Z)
                 cufft_stat = cufftPlan3d(planbk,nz,ny,nx,CUFFT_Z2D)
-
                 ! FFT-Plan for the calculation of the derivatives
+                cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
+#elif defined(_OPEN_MP_)
+
+#else
+                planDpsiaux = fftw_plan_dft_3d( nz,ny,nx, psitilde_aux, psitilde_aux, FFTW_BACKWARD, FFTW_ESTIMATE)
+                planDpsi    = fftw_plan_dft_3d( nz,ny,nx, psi_d,        psitilde,     FFTW_FORWARD,  FFTW_ESTIMATE)         
+                planfw      = fftw_plan_dft_r2c_3d( nz,ny,nx, rho_d,        rhotilde,     FFTW_ESTIMATE)
+                planbk      = fftw_plan_dft_c2r_3d( nz,ny,nx, vrho,         phi_dd,        FFTW_ESTIMATE)
+                planDhpsi   = fftw_plan_dft_3d(nz,ny,nx,  psitilde_aux, hpsi,         FFTW_BACKWARD, FFTW_ESTIMATE)
+#endif           
 
                 kx_d = kx; ky_d = ky; kz_d = kz
-
-                cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
 
                 ! Initialize the LHY correction
 
@@ -700,10 +648,11 @@ MODULE psi0
                         WRITE(28, 202) 'abohr', abohr, '\mu_m'
                         WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
                         WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
-                        WRITE(28, 202) 'omx', omx, '2\pi'
-                        WRITE(28, 202) 'omy', omy, '2\pi'
-                        WRITE(28, 202) 'omz', omz, '2\pi'
+                        WRITE(28, 202) 'omx', omx*twopi, '2\pi'
+                        WRITE(28, 202) 'omy', omy*twopi, '2\pi'
+                        WRITE(28, 202) 'omz', omz*twopi, '2\pi'
                         WRITE(28, 202) 'aho', aho, '\?'
+                        WRITE(28, 202) 'ringRho', ringRho, 'aho'
                         
                          
 

@@ -1,7 +1,5 @@
 MODULE query
 
-        USE machine
- #if defined(USEGPU)       
         USE cudafor        
 
         IMPLICIT NONE
@@ -55,5 +53,4 @@ MODULE query
                 END DO
 
         END SUBROUTINE
-#endif
 END MODULE

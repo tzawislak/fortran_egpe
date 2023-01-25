@@ -4,7 +4,9 @@
 
 PROGRAM gp
 
+#if defined(_USE_GPU_)
         USE query
+#endif
         USE psi0
         USE calc_hpsi
 
@@ -18,9 +20,9 @@ PROGRAM gp
 !-------------------------------------------------------------------------------------------------!
 !               Get device capabilities                                                           !
 !-------------------------------------------------------------------------------------------------!
-        #if defined(USEGPU)
-                CALL deviceQuery
-        #endif
+#if defined(_USE_GPU_)
+        CALL deviceQuery
+#endif
 !-------------------------------------------------------------------------------------------------!
 !               Inizialize the wf and the grids                                                   !
 !-------------------------------------------------------------------------------------------------!
@@ -47,7 +49,8 @@ PROGRAM gp
                 CLOSE(27)
 
                 dt = dt*omho/1000
-                en_prev = 0.D0
+                en_prev = 1.D0
+                en_h = 0.D0
 
                 DO iter = 1, niter
 
@@ -114,7 +117,7 @@ PROGRAM gp
                         !-------------------------------------------------------------------------------------------------!
                         !               Calculate the chemical potential and the energy                                   !
                         !-------------------------------------------------------------------------------------------------!
-
+                        en_prev = en_h
                         mu_d = 0.D0
                         en_d = 0.D0
 
@@ -127,6 +130,8 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+
+                        en_h = en_d
 
                         !-------------------------------------------------------------------------------------------------!
                         !               Print some output                                                                 !
@@ -141,7 +146,6 @@ PROGRAM gp
                                 CALL WRITEOBSERVABLES
 
                                 mu_h = mu_d
-                                en_h = en_d
                                 norm_h = norm_d
 
                                 CALL WRITESTATUS
@@ -152,10 +156,10 @@ PROGRAM gp
 
                         END IF
                         ! Self-consistent loop termination
-                        IF( ABS(en_d - en_prev) .LT. epsilon_e )THEN
+                        IF( ABS(en_h - en_prev) .LT. epsilon_e )THEN
                                 print *, "# End of Self consistent loop"
-                                print *, "# Subsequent Energy Difference: ", ABS(en_d - en_prev)
-                                !EXIT
+                                print *, "# Subsequent Energy Difference: ", ABS(en_h - en_prev)
+                                EXIT
                         END IF
 
                 END DO
@@ -182,14 +186,102 @@ PROGRAM gp
 
 
                 CALL WRITEPSI
-
                 CALL WRITEOBSERVABLES
-
                 CALL WRITESTATUS
 
                 ncycle = ncycle + 1     ! this variable is then written to .wtxt file
 
                 CALL WRITEWTXT
+
+
+                !-------------------------------------------------------------------------------------------------!
+                !               Eventually calculate the moment of inertia and the deformation parameter          !
+                !-------------------------------------------------------------------------------------------------!
+
+                IF(trotate)THEN
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psi_d, psitilde, CUFFT_FORWARD)
+#else
+
+#endif
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psitilde_aux(ix,iy,iz) = twopi * ky_d(iy) * psitilde(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
+#else
+
+#endif
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psitilde_aux2(ix,iy,iz) = x_d(ix) * psitilde_aux(ix,iy,iz) / (nx*ny*nz)
+                                        END DO
+                                END DO
+                        END DO
+
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psitilde_aux(ix,iy,iz) = twopi * kx_d(ix) * psitilde(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
+#else
+
+#endif
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                psitilde_aux2(ix,iy,iz) = psitilde_aux2(ix,iy,iz) - y_d(iy) * psitilde_aux(ix,iy,iz) / (nx*ny*nz)
+                                        END DO
+                                END DO
+                        END DO
+
+                        caux = 0.D0
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO ix=1, nx
+                                DO iy=1, ny
+                                        DO iz=1, nz
+                                                caux = caux + CONJG(psi_d(ix,iy,iz)) * psitilde_aux2(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+
+                        x2my2 = 0.D0; x2py2 = 0.D0
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                x2my2 = x2my2 + (x(ix)**2-y(iy)**2) * ABS(psi_h(ix,iy,iz))**2
+                                                x2py2 = x2py2 + (x(ix)**2+y(iy)**2) * ABS(psi_h(ix,iy,iz))**2
+                                        END DO
+                                END DO
+                        END DO
+
+                        x2my2 = x2my2 *dx*dy*dz *aho**2/npart
+                        x2py2 = x2py2 *dx*dy*dz *aho**2/npart
+
+                        theta_rig = mass * x2py2
+                        theta_irr = (x2my2/x2py2)**2 * theta_rig
+
+                        lz = -REAL(caux) *dx*dy*dz *hbar/npart
+                        theta_true = lz / omega
+
+                        OPEN(UNIT=25, FILE=trim(tzprefix) // 'imag_nci.txt', STATUS='UNKNOWN', POSITION='APPEND')
+                                WRITE(25,102) omega, theta_irr, theta_rig, theta_true, lz, lz/hbar
+                        CLOSE(25)
+
+                END IF
 
         ELSE
 

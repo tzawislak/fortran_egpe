@@ -1,7 +1,6 @@
 MODULE calc_hpsi
 
         USE psi0
-        USE machine
         CONTAINS
 
         SUBROUTINE calcHpsi
@@ -16,8 +15,11 @@ MODULE calc_hpsi
         !-------------------------------------------------------------------------------------------------!
         !               Calculate the laplacian                                                           !
         !-------------------------------------------------------------------------------------------------!
-
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2Z(plan_deriva, psi_d, psitilde, CUFFT_FORWARD)
+#else
+                call dfftw_execute_dft(planDpsi, psi_d, psitilde)
+#endif
 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
@@ -28,8 +30,11 @@ MODULE calc_hpsi
                         END DO
                 END DO                 
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, hpsi, CUFFT_INVERSE)
-
+#else
+                call dfftw_execute_dft(planDhpsi,   psitilde_aux, hpsi)
+#endif                
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -39,7 +44,86 @@ MODULE calc_hpsi
                         END DO
                 END DO
 
-        
+        !-------------------------------------------------------------------------------------------------!
+        !               Eventually add an angular momentum constraint L_z                                 !
+        !-------------------------------------------------------------------------------------------------!
+
+                IF(trotate)THEN
+
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                psitilde_aux(ix,iy,iz) = twopi*ky_d(iy) * psitilde(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
+#else
+                        call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
+#endif 
+                                                
+
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                hpsi(ix,iy,iz) = hpsi(ix,iy,iz) + &
+                                                               omega/omho * x_d(ix) * psitilde_aux(ix,iy,iz) / (nx*ny*nz)
+                                        END DO
+                                END DO
+                        END DO
+
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                psitilde_aux(ix,iy,iz) = twopi * kx_d(ix) * psitilde(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO                 
+                        
+                        
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
+#else
+                        call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
+#endif
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                hpsi(ix,iy,iz) = hpsi(ix,iy,iz) - &
+                                                               omega/omho * y_d(iy) * psitilde_aux(ix,iy,iz) / (nx*ny*nz)
+                                        END DO
+                                END DO
+                        END DO
+
+                END IF
+
+        !-------------------------------------------------------------------------------------------------!
+        !               Rotate the external potential trap                                                !
+        !-------------------------------------------------------------------------------------------------!
+
+                IF(trotateVext)THEN
+
+                        theta_trap = omega * (time0+time) / 1000
+
+                        !$cuf kernel do(3) <<<*,*>>>
+                        DO iz=1,nz
+                                DO iy=1,ny
+                                        DO ix=1,nx
+                                                Vext_d(ix,iy,iz) = 0.5D0 * (((cos(theta_trap) * x_d(ix) + sin(theta_trap) * y_d(iy)) / ax**2)**2 + &
+                                                                            ((cos(theta_trap) * y_d(iy) - sin(theta_trap) * x_d(ix)) / ay**2)**2 + &
+                                                                            (z_d(iz)/az**2)**2)
+                                        END DO
+                                END DO
+                        END DO
+
+                END IF
+
+    
 
         !-------------------------------------------------------------------------------------------------!
         !               Calculate Phi_dd=\int dr' V_dd(r-r')|psi(r'')|^2                                   !
@@ -54,8 +138,11 @@ MODULE calc_hpsi
                         END DO
                 END DO
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecD2Z(planfw, rho_d, rhotilde)
-
+#else
+                call dfftw_execute_dft_r2c(planfw, rho_d, rhotilde)
+#endif 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -65,8 +152,11 @@ MODULE calc_hpsi
                         END DO
                 END DO
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2D(planbk, vrho, phi_dd)
-
+#else
+                call dfftw_execute_dft_c2r(planbk, vrho, phi_dd)
+#endif 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
