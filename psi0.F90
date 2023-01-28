@@ -1,14 +1,23 @@
 MODULE psi0
 
         USE constants
+
+#if defined(_USE_GPU_)
         USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
-
+#elif defined(_OPENMP_)
         IMPLICIT NONE
+#else 
+        use, intrinsic :: iso_c_binding
+        INCLUDE 'fftw3.f03'
+#endif
 
 
+!----------------------------------------------------------------------------------!       
+!                                USEGPU variables                                  !
+!----------------------------------------------------------------------------------!
+#if defined(_USE_GPU_)
         COMPLEX    (KIND=8), ALLOCATABLE, PINNED :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
                                                     asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
-        REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
         COMPLEX    (KIND=8), ALLOCATABLE, DEVICE :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
                                                     vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
                                                     psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
@@ -18,55 +27,32 @@ MODULE psi0
                                                     kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
                                                     asc_d(:,:,:), gammaeps_d(:,:,:)
         INTEGER                                  :: planfw, planbk, cufft_stat, plan_deriva
-        CHARACTER  (len = 256)                   :: tzprefix
+
+!----------------------------------------------------------------------------------!
+!                                  CPU variables                                   !
+!----------------------------------------------------------------------------------!
+#else 
+        COMPLEX    (KIND=8), ALLOCATABLE         :: psi_h(:,:,:), vtilde_h(:,:,:), Vext_h(:,:,:), &
+                                                    asc_h(:,:,:), gammaeps_h(:,:,:), psi_h2(:,:,:), psi_aux_h(:,:,:)
+        COMPLEX    (KIND=8), ALLOCATABLE         :: psi_d(:,:,:), hpsi(:,:,:), hpsi_en(:,:,:), psitilde(:,:,:), &
+                                                    vtilde(:,:,:), rhotilde(:,:,:), vrho(:,:,:), &
+                                                    psitilde_aux(:,:,:), psitilde_aux2(:,:,:), &
+                                                    k1(:,:,:), k2(:,:,:), k3(:,:,:), k4(:,:,:), &
+                                                    psi_old(:,:,:), psi_new(:,:,:)
+        REAL       (KIND=8), ALLOCATABLE         :: rho_d(:,:,:), phi_dd(:,:,:), x_d(:), y_d(:), z_d(:), &
+                                                    kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
+                                                    asc_d(:,:,:), gammaeps_d(:,:,:)
+        type(C_PTR)                              :: planfw, planbk, planDpsi, planDpsiaux, planDhpsi
+
+#endif
+
+        REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
+        CHARACTER  (LEN=256)                     :: tzprefix
         REAL       (KIND=8)                      :: epsilon_e, ringRho
 
         CONTAINS
 
-!-------------------------------------------------------------------------------------------------!
-!               Polygonal box potentials                                                          !
-!-------------------------------------------------------------------------------------------------!
 
-        INTEGER FUNCTION is_point_inside_polygon(r,nvert,xpoint,ypoint) result(is)
-
-                implicit none
-
-                real(kind=8),intent(in) :: r
-                integer,     intent(in) :: nvert
-                real(kind=8),intent(in) :: xpoint
-                real(kind=8),intent(in) :: ypoint
-
-                real(kind=8),dimension(:),allocatable :: xvert,yvert
-                integer :: iv,jv
-                real(kind=8) :: xp
-
-                allocate(xvert(nvert))
-                allocate(yvert(nvert))
-
-                do iv = 1,nvert
-                        xvert(iv) = r*sin( (iv-1)*twopi/nvert )
-                        yvert(iv) = r*cos( (iv-1)*twopi/nvert )
-                end do
-
-                is = 0
-                iv = 1
-                jv = nvert
-
-                do while (iv <= nvert)
-
-                        xp = (xvert(jv)-xvert(iv))*(ypoint-yvert(iv)) / (yvert(jv)-yvert(iv)) + xvert(iv)
-                        if(     ieor( (yvert(iv).ge.ypoint) , (yvert(jv).ge.ypoint)  ) .and. (xpoint < xp) )then
-                                is = (.not.is)
-                        end if
-
-                        jv = iv
-                        iv = iv + 1
-                end do
-
-                deallocate(xvert(nvert))
-                deallocate(yvert(nvert))
-
-        END FUNCTION
 
 !-------------------------------------------------------------------------------------------------!
 !               Initialization                                                                    !
@@ -97,7 +83,7 @@ MODULE psi0
                                  delta_omega, nu, tbox, alphax, alphay, alphaz, &
                                  npot, hbox, tcyl, tpoly, nvert, rpoly, &
                                  tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e, &
-                                 ringRho, tring
+                                 tring, ringRho
 
 
                 READ(UNIT=5, NML=input)
@@ -329,7 +315,6 @@ MODULE psi0
                                         END DO
                                 END DO
                         END DO
-
                 ELSE IF(tring)THEN
                         ! RING potential
                         print *, "# Ring trap choosen"
@@ -372,19 +357,6 @@ MODULE psi0
                                 END DO
                         END DO
 
-                END IF
-
-                ! Polynomial potential
-                IF(tpoly)THEN
-                        DO iz=1,nz
-                                DO iy=1,ny
-                                        DO ix=1,nx
-                                                IF(is_point_inside_polygon(rpoly/aho,nvert,x(ix),y(iy)).eq.0)THEN
-                                                        Vext_h(ix,iy,iz) = Vext_h(ix,iy,iz) + hbox
-                                                END IF
-                                        END DO
-                                END DO
-                        END DO
                 END IF
 
                 ! Rotate the trap for the calculation of the scissors mode
@@ -466,70 +438,11 @@ MODULE psi0
         !-------------------------------------------------------------------------------------------------!
         !               Write initial wave function to a file                                             !
         !-------------------------------------------------------------------------------------------------!
-
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
-                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) psi_h(ix,iy,iz)
-                                END DO
-                        END DO
-                END DO
-                CLOSE(25)
-              
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
-                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
-                                END DO
-                        END DO
-                END DO
-                CLOSE(25)
-
-                IF(treal) THEN
-                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
-                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                        !DO iy=1, ny
-                        !        DO ix=1, nx
-                        !                aux1 = REAL(psi_h(ix,iy,nz/2+1))
-                        !                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
-                        !                phase(ix,iy,1) = ATAN2(aux2,aux1)
-
-                                        ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
-                                        ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
-                                        ! phase(ix,iy,2) = ATAN2(aux4,aux3)
-
-                        !                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
-                                                aux = 0.
-                        !                ELSE
-                                                aux = phase(ix,iy,1)
-                        !                END IF
-
-                        !                WRITE(25) aux
-                        !        END DO
-                        !END DO
-                        !CLOSE(25)
-
-                        !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
-                        !OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                        !DO iy=1, ny-1
-                        !        DO ix=1, nx-1
-                        !                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
-                        !                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
-                        !                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
-                        !                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
-                        !                aux4 = aux1*aux1 + aux2*aux2
-                        !                WRITE(25) aux4
-                        !        END DO
-                        !END DO
-                        !CLOSE(25)
-
-                END IF
-
-
+                tFilesExist=.false.
+                CALL WRITEPSI
+                CALL WRITEOBSERVABLES
+                tFilesExist=.true.
+                
                 ! Wf has been initialized on pinned memory. Now copy it to the GPU
 
                 psi_d = psi_h
@@ -594,16 +507,24 @@ MODULE psi0
 
                 vtilde = vtilde_h
 
+                
+#if defined(_USE_GPU_)
                 ! FFT-Plans for the calculation of the dipole-dipole mean field potential
-
                 cufft_stat = cufftPlan3d(planfw,nz,ny,nx,CUFFT_D2Z)
                 cufft_stat = cufftPlan3d(planbk,nz,ny,nx,CUFFT_Z2D)
-
                 ! FFT-Plan for the calculation of the derivatives
+                cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
+#elif defined(_OPEN_MP_)
+
+#else
+                planDpsiaux = fftw_plan_dft_3d( nz,ny,nx, psitilde_aux, psitilde_aux, FFTW_BACKWARD, FFTW_ESTIMATE)
+                planDpsi    = fftw_plan_dft_3d( nz,ny,nx, psi_d,        psitilde,     FFTW_FORWARD,  FFTW_ESTIMATE)         
+                planfw      = fftw_plan_dft_r2c_3d( nz,ny,nx, rho_d,        rhotilde,     FFTW_ESTIMATE)
+                planbk      = fftw_plan_dft_c2r_3d( nz,ny,nx, vrho,         phi_dd,        FFTW_ESTIMATE)
+                planDhpsi   = fftw_plan_dft_3d(nz,ny,nx,  psitilde_aux, hpsi,         FFTW_BACKWARD, FFTW_ESTIMATE)
+#endif           
 
                 kx_d = kx; ky_d = ky; kz_d = kz
-
-                cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
 
                 ! Initialize the LHY correction
 
@@ -624,6 +545,107 @@ MODULE psi0
 		feps = DREAL(csum)
 		gammaeps = (64*SQRT(pi)/(3.D0)) * SQRT(a**5) * feps
 
+        END SUBROUTINE
+
+        SUBROUTINE WRITESTATUS
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='REPLACE')
+                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
+                        CLOSE(27)
+                ELSE
+                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
+                        CLOSE(27)
+                ENDIF
+        END SUBROUTINE
+
+        SUBROUTINE WRITEPSI
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
+                
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) psi_h(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ELSE
+                        OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) psi_h(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ENDIF
+
+        END SUBROUTINE
+
+        SUBROUTINE WRITEOBSERVABLES
+                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ELSE
+                        OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ENDIF
+
+                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
+                !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                !DO iy=1, ny
+                !        DO ix=1, nx
+                !                aux1 = REAL(psi_h(ix,iy,nz/2+1))
+                !                aux2 = AIMAG(psi_h(ix,iy,nz/2+1))
+                !                phase(ix,iy,1) = ATAN2(aux2,aux1)
+                !
+                                ! aux3 = REAL(psi_h(ix,iy,nz/2+2))
+                                ! aux4 = AIMAG(psi_h(ix,iy,nz/2+2))
+                                ! phase(ix,iy,2) = ATAN2(aux4,aux3)
+                !
+                !                IF(ABS(psi_h(ix,iy,nz/2+1))**2/aho**3.LE.1.D-25)THEN
+                !                        aux = 0.
+                !                ELSE
+                !                       aux = phase(ix,iy,1)
+                !                END IF
+                !
+                !                WRITE(25) aux
+                !        END DO
+                !END DO
+                !CLOSE(25)
+
+                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
+                !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                !DO iy=1, ny-1
+                !        DO ix=1, nx-1
+                !                aux1 = (phase(ix+1,iy,1) - phase(ix,iy,1)) / (dx*aho)
+                !                aux2 = (phase(ix,iy+1,1) - phase(ix,iy,1)) / (dy*aho)
+                !                ! aux3 = (phase(ix,iy,2)   - phase(ix,iy,1)) / (dz*aho)
+                !                ! aux4 = aux1*aux1 + aux2*aux2 + aux3*aux3
+                !                aux4 = aux1*aux1 + aux2*aux2
+                !                WRITE(25) aux4
+                !        END DO
+                !END DO
+                !CLOSE(25)
         END SUBROUTINE
 
         SUBROUTINE WRITEWTXT
@@ -657,9 +679,9 @@ MODULE psi0
                         WRITE(28, 202) 'abohr', abohr, '\mu_m'
                         WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
                         WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
-                        WRITE(28, 202) 'omx', omx*twopi, '2\pi'
-                        WRITE(28, 202) 'omy', omy*twopi, '2\pi'
-                        WRITE(28, 202) 'omz', omz*twopi, '2\pi'
+                        WRITE(28, 202) 'omx', omx/twopi, '2\pi'
+                        WRITE(28, 202) 'omy', omy/twopi, '2\pi'
+                        WRITE(28, 202) 'omz', omz/twopi, '2\pi'
                         WRITE(28, 202) 'aho', aho, '\?'
                         WRITE(28, 202) 'ringRho', ringRho, 'aho'
                         

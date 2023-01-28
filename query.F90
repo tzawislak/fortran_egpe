@@ -53,5 +53,4 @@ MODULE query
                 END DO
 
         END SUBROUTINE
-
 END MODULE

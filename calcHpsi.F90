@@ -1,7 +1,6 @@
 MODULE calc_hpsi
 
         USE psi0
-
         CONTAINS
 
         SUBROUTINE calcHpsi
@@ -16,8 +15,11 @@ MODULE calc_hpsi
         !-------------------------------------------------------------------------------------------------!
         !               Calculate the laplacian                                                           !
         !-------------------------------------------------------------------------------------------------!
-
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2Z(plan_deriva, psi_d, psitilde, CUFFT_FORWARD)
+#else
+                call dfftw_execute_dft(planDpsi, psi_d, psitilde)
+#endif
 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
@@ -28,8 +30,11 @@ MODULE calc_hpsi
                         END DO
                 END DO                 
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, hpsi, CUFFT_INVERSE)
-
+#else
+                call dfftw_execute_dft(planDhpsi,   psitilde_aux, hpsi)
+#endif                
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -53,8 +58,13 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO
+#if defined(_USE_GPU_)
                         cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
-                        
+#else
+                        call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
+#endif 
+                                                
+
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -73,8 +83,13 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO                 
-                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
                         
+                        
+#if defined(_USE_GPU_)
+                        cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
+#else
+                        call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
+#endif
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -108,8 +123,10 @@ MODULE calc_hpsi
 
                 END IF
 
+    
+
         !-------------------------------------------------------------------------------------------------!
-        !               Calculate Phi_dd=\int dr' V_dd(r-r')|psi(r')|^2                                   !
+        !               Calculate Phi_dd=\int dr' V_dd(r-r')|psi(r'')|^2                                   !
         !-------------------------------------------------------------------------------------------------!
 
                 !$cuf kernel do(3) <<<*,*>>>
@@ -121,8 +138,11 @@ MODULE calc_hpsi
                         END DO
                 END DO
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecD2Z(planfw, rho_d, rhotilde)
-
+#else
+                call dfftw_execute_dft_r2c(planfw, rho_d, rhotilde)
+#endif 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -132,8 +152,11 @@ MODULE calc_hpsi
                         END DO
                 END DO
 
+#if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2D(planbk, vrho, phi_dd)
-
+#else
+                call dfftw_execute_dft_c2r(planbk, vrho, phi_dd)
+#endif 
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
