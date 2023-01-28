@@ -438,11 +438,10 @@ MODULE psi0
         !-------------------------------------------------------------------------------------------------!
         !               Write initial wave function to a file                                             !
         !-------------------------------------------------------------------------------------------------!
-
+                tFilesExist=.false.
                 CALL WRITEPSI
-              
                 CALL WRITEOBSERVABLES
-
+                tFilesExist=.true.
                 
                 ! Wf has been initialized on pinned memory. Now copy it to the GPU
 
@@ -549,35 +548,67 @@ MODULE psi0
         END SUBROUTINE
 
         SUBROUTINE WRITESTATUS
-                OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='REPLACE')
                         WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
-                CLOSE(27)
+                        CLOSE(27)
+                ELSE
+                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
+                        CLOSE(27)
+                ENDIF
         END SUBROUTINE
 
         SUBROUTINE WRITEPSI
                 WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
-                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) psi_h(ix,iy,iz)
+                
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) psi_h(ix,iy,iz)
+                                        END DO
                                 END DO
                         END DO
-                END DO
-                CLOSE(25)
+                        CLOSE(25)
+                ELSE
+                        OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) psi_h(ix,iy,iz)
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ENDIF
+
         END SUBROUTINE
 
         SUBROUTINE WRITEOBSERVABLES
                 WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
-                OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
-                DO iz=1, nz
-                        DO iy=1, ny
-                                DO ix=1, nx
-                                        WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                                        END DO
                                 END DO
                         END DO
-                END DO
-                CLOSE(25)
+                        CLOSE(25)
+                ELSE
+                        OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
+                        DO iz=1, nz
+                                DO iy=1, ny
+                                        DO ix=1, nx
+                                                WRITE(25) ABS(psi_h(ix,iy,iz))**2/aho**3
+                                        END DO
+                                END DO
+                        END DO
+                        CLOSE(25)
+                ENDIF
 
                 !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
                 !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
@@ -648,9 +679,9 @@ MODULE psi0
                         WRITE(28, 202) 'abohr', abohr, '\mu_m'
                         WRITE(28, 202) 'a',   a,    'a0*abohr/aho'
                         WRITE(28, 202) 'add', a_dd, 'a0*abohr/aho'
-                        WRITE(28, 202) 'omx', omx*twopi, '2\pi'
-                        WRITE(28, 202) 'omy', omy*twopi, '2\pi'
-                        WRITE(28, 202) 'omz', omz*twopi, '2\pi'
+                        WRITE(28, 202) 'omx', omx/twopi, '2\pi'
+                        WRITE(28, 202) 'omy', omy/twopi, '2\pi'
+                        WRITE(28, 202) 'omz', omz/twopi, '2\pi'
                         WRITE(28, 202) 'aho', aho, '\?'
                         WRITE(28, 202) 'ringRho', ringRho, 'aho'
                         

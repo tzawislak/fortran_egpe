@@ -22,7 +22,8 @@ MODULE constants
                                       ntheta, itheta, iaux1, iaux2, iaux3, npot, nvert, ncycle
         LOGICAL                    :: treal, read_psi, trotate, trotateVext, tlhy, tvortex, &
                                       tpi_soliton, tpi_vortex, tpi_quadrupole, tramp, tring, &
-                                      texpansion, tbox, tnpotential, tcyl, tpoly, tscissor, tlz, tlz_xy
+                                      texpansion, tbox, tnpotential, tcyl, tpoly, tscissor, tlz, tlz_xy, &
+                                      tFilesExist
 #if defined(_USE_GPU_)
         REAL    (KIND=8), DEVICE   :: mu_d, en_d, norm_d, normold_d
 #else
