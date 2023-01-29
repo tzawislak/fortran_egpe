@@ -1,5 +1,5 @@
 &input
- tzprefix = "resbuffer/cigar"
+ inprefix = "resbuffer/cigar"
  treal = .false.
 
  npart = 63000
@@ -16,9 +16,9 @@
  ymax = 12.D0
  zmax = 8.D0
 
- nx = 64
+ nx = 128
  ny = 64
- nz = 32
+ nz = 64
 
 
 

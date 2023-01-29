@@ -13,14 +13,13 @@ echo "IN file: ${INFILE}"
 echo "Q script file: ${QSCRIPT}"
 
 # substitute the prefix in the input file
-sed -i "s# tzprefix = .*# tzprefix = \"${PRFX}\"#" $INFILE
+sed -i "s# inprefix = .*# inprefix = \"${PRFX}\"#" $INFILE
 
 # create a reproducibility pack for each run
-tar -cvf ${PRFX}repro.tar $INFILE *cuf Makefile *.sh 
+tar -cvf ${PRFX}repro.tar $INFILE *F90 Makefile *.sh 
 
 # run the code
 qsub q_script.sh
-#./gpgpu.x < gp.in
 
 
 #cd $DIRPRFX

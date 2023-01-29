@@ -9,7 +9,7 @@ MODULE constants
         REAL    (KIND=8)           :: pi, twopi, mass, npart, dt, rand_pct, &
                                       xmax, ymax, zmax, dx, dy, dz, & 
                                       ax, ay, az, omx, omy, omz, omho, &
-                                      aho, abohr, mu_h, en_h, en_prev, norm_h, normold_h, a, a_dd, &
+                                      aho, abohr, mu_h, en_h, en_prev, en_init, norm_h, normold_h, a, a_dd, &
                                       eps_dd, kxmax, kymax, kzmax, dkx, dky, dkz, &
                                       theta, dtheta, feps, gammaeps, omega, theta_trap, &
                                       omega0, omegaf, t0, tf, beta, &

@@ -47,8 +47,8 @@ MODULE psi0
 #endif
 
         REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
-        CHARACTER  (LEN=256)                     :: tzprefix
-        REAL       (KIND=8)                      :: epsilon_e, ringRho
+        CHARACTER  (LEN=256)                     :: inprefix, rprefix
+        REAL       (KIND=8)                      :: epsilon_e, epsilon_einit, ringRho
 
         CONTAINS
 
@@ -82,8 +82,8 @@ MODULE psi0
                                  tpi_vortex, tramp, texpansion, a0, af, time0, iter0, &
                                  delta_omega, nu, tbox, alphax, alphay, alphaz, &
                                  npot, hbox, tcyl, tpoly, nvert, rpoly, &
-                                 tscissor, theta_sc, tlz, tlz_xy, tzprefix, epsilon_e, &
-                                 tring, ringRho
+                                 tscissor, theta_sc, tlz, tlz_xy, inprefix, epsilon_e, &
+                                 tring, ringRho, rprefix, epsilon_einit
 
 
                 READ(UNIT=5, NML=input)
@@ -219,11 +219,7 @@ MODULE psi0
                 ! Reading from a file
                 IF(treal.OR.read_psi)THEN
 
-                        OPEN(UNIT=1, FILE='psi0.dat', STATUS='OLD')
-                                READ(1,*) psi_h, mu_h
-                        CLOSE(1)
-
-
+                        CALL READPSIINIT
                         GO TO 10
 
                 END IF
@@ -376,7 +372,7 @@ MODULE psi0
         !               Write external potential to a file                                                !
         !-------------------------------------------------------------------------------------------------!
                 
-                OPEN(UNIT=25, FILE= trim(tzprefix) //'vext.wdat', STATUS='replace', FORM='unformatted', access='stream')
+                OPEN(UNIT=25, FILE= trim(inprefix) //'vext.wdat', STATUS='replace', FORM='unformatted', access='stream')
                         WRITE(25) Vext_h
                 CLOSE(25)
 
@@ -441,6 +437,11 @@ MODULE psi0
                 tFilesExist=.false.
                 CALL WRITEPSI
                 CALL WRITEOBSERVABLES
+                IF(treal)THEN
+                        CALL WRITESTATUSREAL
+                ELSE
+                        CALL WRITESTATUS
+                ENDIF
                 tFilesExist=.true.
                 
                 ! Wf has been initialized on pinned memory. Now copy it to the GPU
@@ -547,20 +548,66 @@ MODULE psi0
 
         END SUBROUTINE
 
+
+        SUBROUTINE READPSIINIT
+
+                PRINT *, "Reading a file"
+                OPEN(UNIT=1, FILE=trim(rprefix) // 'psi_final.wdat', ACCESS='DIRECT', RECL=16 )
+                    DO iz=1, nz
+                            DO iy=1, ny
+                                    DO ix=1, nx
+                                            ! make sure psi has already been allocated
+                                            READ(1, rec=(iz-1)*nx*ny + (iy-1)*nx + ix) psi_h(ix,iy,iz)
+                                    END DO
+                            END DO
+                    END DO
+                READ(1, rec=(nz-1)*nx*ny + (ny-1)*nx + nx+1) mu_h, mu_h
+                PRINT *, "# Read chemical potential: ", mu_h
+                CLOSE(1)
+
+        END SUBROUTINE
+
+        SUBROUTINE WRITEPSIFINAL
+                ! this file may serve as an input to another run
+                WRITE(filet, FMT='(a)') trim(inprefix) // 'psi_final.wdat'
+                OPEN(UNIT=25, FILE=filet, STATUS='replace', FORM='unformatted', access='stream' )
+                DO iz=1, nz
+                        DO iy=1, ny
+                                DO ix=1, nx
+                                        WRITE(25) psi_h(ix,iy,iz)
+                                END DO
+                        END DO
+                END DO
+                WRITE(25) mu_h
+                CLOSE(25)
+        END SUBROUTINE
+
         SUBROUTINE WRITESTATUS
                 IF(.NOT.tFilesExist)THEN
-                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='REPLACE')
-                        WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
+                        OPEN(UNIT=27, FILE=trim(inprefix) // 'status.out', STATUS='UNKNOWN')
+                        WRITE(27,*) '   Iter           Norm                 Chem               Energy               dE'
                         CLOSE(27)
                 ELSE
-                        OPEN(UNIT=27, FILE=trim(tzprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        OPEN(UNIT=27, FILE=trim(inprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
                         WRITE(27, FMT='(i8,(1x,e14.6),3(1x,e20.12))'), iter+iter0, norm_h, mu_h, en_h, ABS(en_d - en_prev)
                         CLOSE(27)
                 ENDIF
         END SUBROUTINE
 
+        SUBROUTINE WRITESTATUSREAL
+                IF(.NOT.tFilesExist)THEN
+                        OPEN(UNIT=27, FILE=trim(inprefix) // 'status.out', STATUS='UNKNOWN')
+                        WRITE(27,*) '         Time           Norm                 Chem               Energy               dE'
+                        CLOSE(27)
+                ELSE
+                        OPEN(UNIT=27, FILE=trim(inprefix) // 'status.out', STATUS='OLD', ACCESS='APPEND')
+                        WRITE(27, FMT='(5(1x,e20.12))') time0+time, norm_d, mu_h, en_h, en_init-en_h
+                        CLOSE(27)
+                ENDIF
+        END SUBROUTINE
+
         SUBROUTINE WRITEPSI
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'psi.wdat'
+                WRITE(filet, FMT='(a)') trim(inprefix) // 'psi.wdat'
                 
                 IF(.NOT.tFilesExist)THEN
                         OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
@@ -587,7 +634,7 @@ MODULE psi0
         END SUBROUTINE
 
         SUBROUTINE WRITEOBSERVABLES
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'density.wdat'
+                WRITE(filet, FMT='(a)') trim(inprefix) // 'density.wdat'
                 IF(.NOT.tFilesExist)THEN
                         OPEN(UNIT=25, FILE=filet, STATUS='REPLACE', FORM='unformatted', access='stream' )
                         DO iz=1, nz
@@ -610,7 +657,7 @@ MODULE psi0
                         CLOSE(25)
                 ENDIF
 
-                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phase_xy.wdat'
+                !WRITE(filet, FMT='(a)') trim(inprefix) // 'phase_xy.wdat'
                 !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
                 !DO iy=1, ny
                 !        DO ix=1, nx
@@ -633,7 +680,7 @@ MODULE psi0
                 !END DO
                 !CLOSE(25)
 
-                !WRITE(filet, FMT='(a)') trim(tzprefix) // 'phgrad_xy.wdat'
+                !WRITE(filet, FMT='(a)') trim(inprefix) // 'phgrad_xy.wdat'
                 !OPEN(UNIT=25, FILE=filet, POSITION='append', FORM='unformatted', access='stream' )
                 !DO iy=1, ny-1
                 !        DO ix=1, nx-1
@@ -653,9 +700,9 @@ MODULE psi0
         !               Create a .wtxt file and specify all variables and constants                       !
         !-------------------------------------------------------------------------------------------------!
                 !--- Create an wtxt file with all relevant metadata ---!
-                WRITE(filet, FMT='(a)') trim(tzprefix) // 'info.wtxt'
+                WRITE(filet, FMT='(a)') trim(inprefix) // 'info.wtxt'
                 OPEN(UNIT=28, FILE=filet, STATUS='unknown')
-                        WRITE(28, 200) nx, ny, nz, dx, dy, dz, 3, trim(tzprefix), ncycle
+                        WRITE(28, 200) nx, ny, nz, dx, dy, dz, 3, trim(inprefix), ncycle
                 
                         WRITE(28, 201) 0.D0, dt
                         
