@@ -47,7 +47,7 @@ By default, the following files are saved:
 
 ## Controll of the convergence (Im) and energy conservation (Re)
 
-Imaginary time evolution runs for `niter` iterations at best. If however, the solution is found with satisfactory precision, the code may finish at `iter < nitre`. The convergence criterion is the energy difference between two subsequent iterations. If `|E_{n+1} - E_{n}| < epsilon_e`, the code marks the end of calculations. The parameter `epsilon_e` can be set in the input file, but it is advised to be less or equal 1E-6.
+Imaginary time evolution runs for `niter` iterations at best. If however, the solution is found with satisfactory precision, the code may finish at `iter < niter`. The convergence criterion is the energy difference between two subsequent iterations. If `|E_{n+1} - E_{n}| < epsilon_e`, the code marks the end of calculations. The parameter `epsilon_e` can be set in the input file, but it is advised to be less or equal 1E-6.
 
 Real time evolution assumes that the initial state is already of the lowest energy. The time evolution operator is unitary, therefore energy is conserved. Here, at each timestep, the code keeps track on the total energy shift with respect to the initial energy. To ensure the correctness of a result in that matter, one can stop the time evolution if the relative change of the energy with respect to the initial value is `epsilon_einit * 100%` 
 

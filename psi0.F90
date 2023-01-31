@@ -4,8 +4,10 @@ MODULE psi0
 
 #if defined(_USE_GPU_)
         USE cuFFT       ! NVIDIA CUDA Fast Fourier Transform (FFT) library: http://www.mat.unimi.it/users/sansotte/cuda/CUFFT_Library.pdf
-#elif defined(_OPENMP_)
-        IMPLICIT NONE
+#elif defined(_OPEN_MP_)
+        USE, intrinsic :: iso_c_binding
+        USE OMP_LIB
+        INCLUDE 'fftw3.f03'
 #else 
         use, intrinsic :: iso_c_binding
         INCLUDE 'fftw3.f03'
@@ -43,7 +45,7 @@ MODULE psi0
                                                     kx_d(:), ky_d(:), kz_d(:), Vext_d(:,:,:), &
                                                     asc_d(:,:,:), gammaeps_d(:,:,:)
         type(C_PTR)                              :: planfw, planbk, planDpsi, planDpsiaux, planDhpsi
-
+        INTEGER                                  :: error, omp_parallel
 #endif
 
         REAL       (KIND=8), ALLOCATABLE         :: x(:), y(:), z(:), kx(:), ky(:), kz(:), phase(:,:,:), lz_h(:,:,:)
@@ -61,6 +63,7 @@ MODULE psi0
         SUBROUTINE init
 
                 IMPLICIT NONE
+
 
                 REAL    (KIND=8) :: xm, ym, zm, aux, aux1, a1, a2, raux
                 INTEGER          :: nx_old
@@ -83,7 +86,7 @@ MODULE psi0
                                  delta_omega, nu, tbox, alphax, alphay, alphaz, &
                                  npot, hbox, tcyl, tpoly, nvert, rpoly, &
                                  tscissor, theta_sc, tlz, tlz_xy, inprefix, epsilon_e, &
-                                 tring, ringRho, rprefix, epsilon_einit
+                                 tring, ringRho, rprefix, epsilon_einit, omp_parallel
 
 
                 READ(UNIT=5, NML=input)
@@ -118,7 +121,6 @@ MODULE psi0
                 ALLOCATE(asc_d(nx,ny,nz))
                 ALLOCATE(gammaeps_h(nx,ny,nz))
                 ALLOCATE(gammaeps_d(nx,ny,nz))
-
                 IF(treal)THEN
                         ALLOCATE(k1(nx,ny,nz))
                         ALLOCATE(k2(nx,ny,nz))
@@ -126,6 +128,11 @@ MODULE psi0
                         ALLOCATE(k4(nx,ny,nz))
                 END IF
 
+                !$ PRINT *, "# Number of CPU's available:", omp_get_num_procs()
+                !$ CALL OMP_set_num_threads( omp_parallel )  !omp_get_num_procs())
+                !$ PRINT *, "# N threads:                ", OMP_GET_MAX_THREADS()        
+                
+                
                 pi = 4.D0 * ATAN(1.D0)
                 twopi = 2.D0 * pi
 
@@ -248,7 +255,7 @@ MODULE psi0
                 ELSE
 
                 ! Harmonic potential
-                        print *, "# psi0: 3D gaussian init"
+                        print *, "# psi0: 3D gaussian init with noise: ", rand_pct 
                         DO iz=1, nz
                                 DO iy=1, ny
                                         DO ix=1, nx
@@ -256,7 +263,6 @@ MODULE psi0
                                         END DO
                                 END DO
                         END DO
-
                 END IF
 
 10 CONTINUE
@@ -321,9 +327,11 @@ MODULE psi0
                         DO iy=1,ny
                         DO ix=1,nx
 
-                                Vext_h(ix,iy,iz) = 0.5D0 * (((x(ix)/ax**2)**2 + (y(iy)/ay**2)**2)**(0.5) - ringRho/(ax*ay) )**2  + 0.5D0 *(z(iz)/az**2)**2
+                                !Vext_h(ix,iy,iz) = 0.5D0 * (((x(ix)/ax**2)**2 + (y(iy)/ay**2)**2)**(0.5) - ringRho/(ax*ay) )**2  + 0.5D0 *(z(iz)/az**2)**2
                                 !Vext_h(ix,iy,iz) =3.125*( ((x(ix))**2 + (y(iy))**2)**(0.5) - 3 )**2  + 7.03125*(z(iz))**2
+                                Vext_h(ix,iy,iz) = 0.5D0 * ((x(ix)/ax**2)**npot + (y(iy)/ay**2)**npot + (z(iz)/az**2)**npot)/10**(npot-2)
 
+                                Vext_h(ix,iy,iz) = Vext_h(ix,iy,iz) -100 * exp(-1*((((x(ix)/ax**2)**2 + (y(iy)/ay**2)**2)**(0.5) - ringRho/(ax*ay))**2)/(2))  
                         END DO
                         END DO
                         END DO
@@ -491,7 +499,7 @@ MODULE psi0
 
                 ! Fourier transform of the dipole-dipole interaction. Notice the the zero-momentum component is zero
                 ! (the average ddi over a certain volume vanishes)
-
+                ! aux here determines the dipole direction!
                 DO iz=1,nz
                         aux = twopi*kz(iz)
                         DO iy=1,ny
@@ -515,9 +523,15 @@ MODULE psi0
                 cufft_stat = cufftPlan3d(planbk,nz,ny,nx,CUFFT_Z2D)
                 ! FFT-Plan for the calculation of the derivatives
                 cufft_stat = cufftPlan3d(plan_deriva,nz,ny,nx,CUFFT_Z2Z)
-#elif defined(_OPEN_MP_)
-
 #else
+#if defined(_OPEN_MP_)
+                error =  fftw_init_threads()
+                if (error==0) then
+                        PRINT *, "# Error when initializing FFTW for threads."
+                else
+                        call fftw_plan_with_nthreads(omp_parallel)
+                end if
+#endif
                 planDpsiaux = fftw_plan_dft_3d( nz,ny,nx, psitilde_aux, psitilde_aux, FFTW_BACKWARD, FFTW_ESTIMATE)
                 planDpsi    = fftw_plan_dft_3d( nz,ny,nx, psi_d,        psitilde,     FFTW_FORWARD,  FFTW_ESTIMATE)         
                 planfw      = fftw_plan_dft_r2c_3d( nz,ny,nx, rho_d,        rhotilde,     FFTW_ESTIMATE)
@@ -526,9 +540,9 @@ MODULE psi0
 #endif           
 
                 kx_d = kx; ky_d = ky; kz_d = kz
-
-                ! Initialize the LHY correction
-
+        !----------------------------------------------------------------------------------------------------------------------
+        ! Initialize the LHY correction
+        !----------------------------------------------------------------------------------------------------------------------
                 ntheta = 1000
                 dtheta = pi/(ntheta-1)
 
@@ -759,3 +773,5 @@ MODULE psi0
         END SUBROUTINE
 
 END MODULE
+
+

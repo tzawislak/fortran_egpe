@@ -31,5 +31,6 @@ MODULE constants
 #endif
         
         CHARACTER(256)             :: filet, frmt, prefix
+        doubleprecision            :: startT, TTime, stt
 
 END MODULE

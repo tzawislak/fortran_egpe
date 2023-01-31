@@ -20,7 +20,8 @@ MODULE calc_hpsi
 #else
                 call dfftw_execute_dft(planDpsi, psi_d, psitilde)
 #endif
-
+                !$OMP PARALLEL   
+                !$OMP DO
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -28,13 +29,17 @@ MODULE calc_hpsi
                                         psitilde_aux(ix,iy,iz) = (kx_d(ix)**2 + ky_d(iy)**2 + kz_d(iz)**2) * psitilde(ix,iy,iz)
                                 END DO
                         END DO
-                END DO                 
+                END DO   
+                !$OMP END DO
+                !$OMP END PARALLEL              
 
 #if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, hpsi, CUFFT_INVERSE)
 #else
                 call dfftw_execute_dft(planDhpsi,   psitilde_aux, hpsi)
-#endif                
+#endif             
+                !$OMP PARALLEL   
+                !$OMP DO   
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -43,13 +48,16 @@ MODULE calc_hpsi
                                 END DO
                         END DO
                 END DO
+                !$OMP END DO
+                !$OMP END PARALLEL
 
         !-------------------------------------------------------------------------------------------------!
         !               Eventually add an angular momentum constraint L_z                                 !
         !-------------------------------------------------------------------------------------------------!
 
                 IF(trotate)THEN
-
+                        !$OMP PARALLEL   
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -58,13 +66,16 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 #if defined(_USE_GPU_)
                         cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
 #else
                         call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
 #endif 
                                                 
-
+                        !$OMP PARALLEL   
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -74,7 +85,9 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO
-
+                        !$OMP END DO   
+                        !$OMP BARRIER
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -83,13 +96,16 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO                 
-                        
+                        !$OMP END DO
+                        !$OMP END PARALLEL
                         
 #if defined(_USE_GPU_)
                         cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
 #else
                         call dfftw_execute_dft(planDpsiaux, psitilde_aux, psitilde_aux)
 #endif
+                        !$OMP PARALLEL   
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -99,6 +115,8 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                 END IF
 
@@ -109,7 +127,8 @@ MODULE calc_hpsi
                 IF(trotateVext)THEN
 
                         theta_trap = omega * (time0+time) / 1000
-
+                        !$OMP PARALLEL   
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1,nz
                                 DO iy=1,ny
@@ -120,6 +139,8 @@ MODULE calc_hpsi
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                 END IF
 
@@ -128,7 +149,8 @@ MODULE calc_hpsi
         !-------------------------------------------------------------------------------------------------!
         !               Calculate Phi_dd=\int dr' V_dd(r-r')|psi(r'')|^2                                   !
         !-------------------------------------------------------------------------------------------------!
-
+                !$OMP PARALLEL   
+                !$OMP DO
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -137,12 +159,16 @@ MODULE calc_hpsi
                                 END DO
                         END DO
                 END DO
+                !$OMP END DO
+                !$OMP END PARALLEL
 
 #if defined(_USE_GPU_)
                 cufft_stat = cufftExecD2Z(planfw, rho_d, rhotilde)
 #else
                 call dfftw_execute_dft_r2c(planfw, rho_d, rhotilde)
 #endif 
+                !$OMP PARALLEL   
+                !$OMP DO
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -151,12 +177,16 @@ MODULE calc_hpsi
                                 END DO
                         END DO
                 END DO
+                !$OMP END DO
+                !$OMP END PARALLEL
 
 #if defined(_USE_GPU_)
                 cufft_stat = cufftExecZ2D(planbk, vrho, phi_dd)
 #else
                 call dfftw_execute_dft_c2r(planbk, vrho, phi_dd)
 #endif 
+                !$OMP PARALLEL   
+                !$OMP DO
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -165,11 +195,14 @@ MODULE calc_hpsi
                                 END DO
                         END DO
                 END DO
+                !$OMP END DO
+                !$OMP BARRIER
 
         !-------------------------------------------------------------------------------------------------!
         !               Calculate V|psi>, where V is the full effective potential                         !
         !-------------------------------------------------------------------------------------------------!
 
+                !$OMP DO
                 !$cuf kernel do(3) <<<*,*>>>
                 DO iz=1,nz
                         DO iy=1,ny
@@ -188,6 +221,8 @@ MODULE calc_hpsi
                                 END DO
                         END DO
                 END DO
+                !$OMP END DO
+                !$OMP END PARALLEL
 
         END SUBROUTINE
 

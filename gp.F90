@@ -29,6 +29,8 @@ PROGRAM gp
 
         CALL init
 
+        !$OMP PARALLEL       
+        !$OMP DO
         !$cuf kernel do(3) <<<*,*>>>
         DO iz=1, nz
                 DO iy=1, ny
@@ -37,6 +39,8 @@ PROGRAM gp
                         END DO
                 END DO
         END DO
+        !$OMP END DO
+        !$OMP END PARALLEL
 
         IF(.NOT.treal)THEN
 
@@ -55,7 +59,8 @@ PROGRAM gp
                         !-------------------------------------------------------------------------------------------------!
                         !               Perform a step forward in imaginary time                                          !
                         !-------------------------------------------------------------------------------------------------!
-
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -65,13 +70,15 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         !-------------------------------------------------------------------------------------------------!
                         !               Normalize the WF                                                                  !
                         !-------------------------------------------------------------------------------------------------!
 
                         norm_d = 0.D0
-
+                        
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -81,6 +88,8 @@ PROGRAM gp
                                 END DO
                         END DO
 
+                        !$OMP PARALLEL   
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -89,7 +98,9 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
-
+                        !$OMP END DO
+                        !$OMP BARRIER
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -98,6 +109,8 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         norm_d = 0.D0
 
@@ -168,6 +181,7 @@ PROGRAM gp
 
                 psi_h = psi_d
                 mu_h = mu_d
+                norm_h = norm_d
 
                 CALL WRITEPSIFINAL
                 CALL WRITEPSI
@@ -189,6 +203,8 @@ PROGRAM gp
 #else
 
 #endif
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -197,11 +213,15 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+
 #if defined(_USE_GPU_)
                         cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
 #else
 
 #endif
+     
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -210,7 +230,9 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
-
+                        !$OMP END DO
+     
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -219,11 +241,15 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 #if defined(_USE_GPU_)
                         cufft_stat = cufftExecZ2Z(plan_deriva, psitilde_aux, psitilde_aux, CUFFT_INVERSE)
 #else
 
 #endif
+       
+                        
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -280,6 +306,8 @@ PROGRAM gp
 
                         time = iter * dt/omho*1000      ! physical time in ms
 
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -288,13 +316,16 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
-
+                        !$OMP END DO
+                        !$OMP END PARALLEL
                 !-------------------------------------------------------------------------------------------------!
                 !               RK4 step                                                                          !
                 !-------------------------------------------------------------------------------------------------!
 
                         CALL calcHpsi
 
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -304,9 +335,13 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         CALL calcHpsi
-
+                        
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -316,9 +351,13 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         CALL calcHpsi
-
+                        
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -328,8 +367,11 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         CALL calcHpsi
+                        
 
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
@@ -341,7 +383,6 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
-
                 !-------------------------------------------------------------------------------------------------!
                 !               Normalize the WF, just to be sure.                                                !
                 !               This step could be avoided.                                                       !
@@ -357,7 +398,9 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
-
+                        
+                        !$OMP PARALLEL       
+                        !$OMP DO
                         !$cuf kernel do(3) <<<*,*>>>
                         DO iz=1, nz
                                 DO iy=1, ny
@@ -366,6 +409,8 @@ PROGRAM gp
                                         END DO
                                 END DO
                         END DO
+                        !$OMP END DO
+                        !$OMP END PARALLEL
 
                         ! normold_d = norm_d
                         norm_d = 0.D0

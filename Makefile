@@ -1,9 +1,9 @@
 
 # CPU:
 FXX= gfortran
-LINK= -L/apps/fftw-3.3.8/lib/ -lfftw3	# UniTrento cluster config
-INCL= -I/apps/fftw-3.3.8/include
-FFLAGS= -cpp -D_USE_CPU_ -ffree-line-length-none #-Wextra -Wall -pedantic
+LINK= -L/apps/fftw-3.3.10/lib/ -lfftw3 -lfftw3_omp -lm -fopenmp	# UniTrento cluster config
+INCL= -I/apps/fftw-3.3.10/include
+FFLAGS= -cpp -D_OPEN_MP_ -ffree-line-length-none #-Wextra -Wall -pedantic
 	
 
 
@@ -20,8 +20,8 @@ GFFLAGS= -cpp -D_USE_GPU_ #-Wextra -Wall -pedantic
 
 cpu:
 	$(FXX) $(FFLAGS) -c constants.F90
-	$(FXX) $(FFLAGS) -c psi0.F90	$(INCL)
-	$(FXX) $(FFLAGS) -c calcHpsi.F90
+	$(FXX) $(FFLAGS) -c psi0.F90		$(INCL) $(LINK)
+	$(FXX) $(FFLAGS) -c calcHpsi.F90	$(INCL) $(LINK)
 	$(FXX) $(FXXC) $(FFLAGS) -o cpu.x gp.F90 constants.o psi0.o calcHpsi.o  $(INCL) $(LINK)
 
 gpu: prerequisites

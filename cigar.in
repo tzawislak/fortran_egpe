@@ -2,6 +2,8 @@
  inprefix = "resbuffer/cigar"
  treal = .false.
 
+
+ omp_parallel = 4
  npart = 63000
  mass = 163.9291748D0
 
@@ -17,13 +19,13 @@
  zmax = 8.D0
 
  nx = 128
- ny = 64
+ ny = 128
  nz = 64
 
 
 
  dt = 0.004D0
- niter = 1000
+ niter = 1
  epsilon_e = 1E-6
 
  itmod = 100
